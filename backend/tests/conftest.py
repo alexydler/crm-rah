@@ -108,7 +108,7 @@ def admin_engine(pg_admin_url):
     else:
         with eng.begin() as conn:
             Base.metadata.create_all(conn)
-            for f in ('rls_espejo_0001.sql', 'rls_espejo_0002.sql'):
+            for f in ('rls_espejo_0001.sql', 'rls_espejo_0002.sql', 'rls_espejo_0003.sql'):
                 conn.exec_driver_sql((SQL_DIR / f).read_text())
     with eng.begin() as conn:
         conn.exec_driver_sql(f"""
@@ -138,7 +138,8 @@ def app_engine(admin_engine, pg_admin_url):
 @pytest.fixture(autouse=False)
 def seed(admin_engine):
     with admin_engine.begin() as conn:
-        conn.execute(text('TRUNCATE inmueble_media, inmuebles, membresias, usuarios, organizaciones CASCADE'))
+        conn.execute(text('TRUNCATE auditoria_eventos, marca_organizacion, inmueble_media, inmuebles, '
+                          'membresias, usuarios, organizaciones CASCADE'))
         conn.execute(text("""
             INSERT INTO organizaciones (id, slug, nombre_comercial, estatus) VALUES
               (:a, 'demo-caracas', 'Inmobiliaria DEMO A (Caracas)', 'activa'),

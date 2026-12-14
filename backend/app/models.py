@@ -70,6 +70,28 @@ class Membresia(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MarcaOrganizacion(Base):
+    """Identidad visual de la agencia (migración 0003). Una fila por organización."""
+
+    __tablename__ = 'marca_organizacion'
+
+    organizacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('organizaciones.id', ondelete='CASCADE'), primary_key=True
+    )
+    nombre_publico: Mapped[str] = mapped_column(String(160))
+    # Sin FK todavía: no existe tabla de assets; el logo autorizado se enlazará al crearla.
+    logo_asset_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    color_primario: Mapped[str] = mapped_column(String(7), default='#1B6C80', server_default=text("'#1B6C80'"))
+    color_secundario: Mapped[str] = mapped_column(String(7), default='#FFFFFF', server_default=text("'#FFFFFF'"))
+    whatsapp_comercial: Mapped[str | None] = mapped_column(String(30))
+    pie_publicaciones: Mapped[str] = mapped_column(
+        String(200), default='Información sujeta a verificación',
+        server_default=text("'Información sujeta a verificación'"),
+    )
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Inmueble(Base):
     __tablename__ = 'inmuebles'
     __table_args__ = (

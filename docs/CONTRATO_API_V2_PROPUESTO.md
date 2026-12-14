@@ -1,8 +1,8 @@
 # Contrato de API v2 · multiinmobiliaria
 
-**Estado:** IMPLEMENTADO en el Sprint 02 y fusionado en `main` (commit `8c0debb`), salvo los
-endpoints de marca e invitaciones, cuyo contrato está definido abajo pero el backend aún no los
-tiene. El nombre de archivo conserva «PROPUESTO» por las referencias existentes. No confundir con
+**Estado:** IMPLEMENTADO en el Sprint 02 y fusionado en `main` (commit `8c0debb`); los
+endpoints de marca se implementaron después (migración `0003`). Solo invitaciones sigue con
+contrato definido y backend pendiente. El nombre de archivo conserva «PROPUESTO» por las referencias existentes. No confundir con
 los endpoints v1 del prototipo, deshabilitados por defecto (`ENABLE_V1_DEMO=false`). Esto no es
 un sistema listo para producción ni para datos reales: ver
 `docs/SEGURIDAD_ANTES_DE_PRODUCCION.md`.
@@ -39,8 +39,8 @@ un sistema listo para producción ni para datos reales: ver
 | GET | `/api/v2/me/organizaciones` | Organizaciones a las que pertenece, con su rol en cada una |
 | GET | `/api/v2/organizaciones/{org_id}` | Miembro activo de esa organización |
 | DELETE | `/api/v2/organizaciones/{org_id}/membresias/{membresia_id}` | Solo propietario; `204`, marca la membresía `inactiva`, no borra la fila. `404` si la membresía no es de la organización; `409` si intenta revocar la suya |
-| GET | `/api/v2/organizaciones/{org_id}/marca` | Miembro con permiso de visualización. **Contrato definido, backend pendiente** |
-| PATCH | `/api/v2/organizaciones/{org_id}/marca` | Propietario, actualiza identidad visual. **Contrato definido, backend pendiente** |
+| GET | `/api/v2/organizaciones/{org_id}/marca` | Cualquier rol con lectura. Si la organización aún no tiene fila de marca, devuelve la marca por defecto derivada de su nombre comercial, sin persistirla |
+| PATCH | `/api/v2/organizaciones/{org_id}/marca` | Solo propietario; crea la fila si no existe y actualiza los campos enviados |
 | POST | `/api/v2/organizaciones/{org_id}/invitaciones` | Propietario, crea invitación con rol permitido. **Posterior al primer corte seguro, no implementado** |
 
 ### Formas JSON de identidad y organización
@@ -115,7 +115,7 @@ limitarlo a su cartera, y se bloquea en vez de conceder acceso amplio.
 
 El POST omite `id` y `organizacion_id`. El servidor los asigna. Dos organizaciones distintas pueden tener la referencia `VAL-001` sin conflicto.
 
-## Marca de agencia (esquema inicial, backend pendiente)
+## Marca de agencia (migración `0003_marca_organizacion`)
 
 ```json
 {

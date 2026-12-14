@@ -17,14 +17,15 @@ from sqlalchemy.orm import Session
 from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .imagenes import leer_imagen_validada
-from .models import Inmueble, InmuebleMedia, Membresia, Organizacion
+from .models import Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
 from .schemas import (
-    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MediaOut, MeOut, OrganizacionOut, Tipo,
+    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut,
+    OrganizacionOut, Tipo,
 )
 from .storage import Storage, clave_original, get_storage
 from .tenancy import (
-    CREAR_INMUEBLE, EDITAR_INMUEBLE, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto, membresias_activas,
-    requiere,
+    CREAR_INMUEBLE, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto,
+    membresias_activas, requiere,
 )
 
 router = APIRouter(prefix='/api/v2', tags=['v2'])
@@ -103,6 +104,51 @@ def revocar_membresia(
     membresia.estatus = 'inactiva'
     db.commit()
     _audit(ctx, 'membresia.revocar', membresia_id)
+
+
+# ------------------------------------------------------------------ marca de la organización
+
+def _marca_de_org(db: Session, ctx: Contexto) -> MarcaOrganizacion | None:
+    return db.scalar(
+        select(MarcaOrganizacion).where(MarcaOrganizacion.organizacion_id == ctx.organizacion_id)
+    )
+
+
+@router.get(ORG + '/marca', response_model=MarcaOut)
+def leer_marca(ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db)):
+    marca = _marca_de_org(db, ctx)
+    if marca is not None:
+        return marca
+    # Organización sin fila de marca (creada tras la migración 0003): se devuelve la marca
+    # por defecto derivada de la organización, sin persistir nada en un GET.
+    org = db.get(Organizacion, ctx.organizacion_id)
+    return MarcaOut(
+        organizacion_id=ctx.organizacion_id, nombre_publico=org.nombre_comercial, logo_asset_id=None,
+        color_primario='#1B6C80', color_secundario='#FFFFFF', whatsapp_comercial=None,
+        pie_publicaciones='Información sujeta a verificación',
+    )
+
+
+@router.patch(ORG + '/marca', response_model=MarcaOut)
+def editar_marca(
+    payload: MarcaPatch, ctx: Contexto = Depends(requiere(EDITAR_MARCA)), db: Session = Depends(get_db),
+):
+    try:
+        cambios = payload.cambios()
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    marca = _marca_de_org(db, ctx)
+    if marca is None:
+        org = db.get(Organizacion, ctx.organizacion_id)
+        marca = MarcaOrganizacion(organizacion_id=ctx.organizacion_id, nombre_publico=org.nombre_comercial)
+        db.add(marca)
+    for campo, valor in cambios.items():
+        setattr(marca, campo, valor)
+    marca.actualizado_en = func.now()
+    db.commit()
+    db.refresh(marca)
+    _audit(ctx, 'marca.editar', ctx.organizacion_id)
+    return marca
 
 
 # ------------------------------------------------------------------ inmuebles

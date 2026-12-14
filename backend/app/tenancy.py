@@ -24,6 +24,7 @@ CREAR_INMUEBLE = frozenset({'propietario', 'gerente', 'asesor'})
 EDITAR_INMUEBLE = frozenset({'propietario', 'gerente'})
 SUBIR_MEDIA = frozenset({'propietario', 'gerente'})
 GESTIONAR_MIEMBROS = frozenset({'propietario'})
+EDITAR_MARCA = frozenset({'propietario'})
 
 
 @dataclass(frozen=True)
