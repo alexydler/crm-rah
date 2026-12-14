@@ -58,7 +58,11 @@ class Membresia(Base):
     """Un usuario global puede tener varias membresías, una por organización."""
 
     __tablename__ = 'membresias'
-    __table_args__ = (UniqueConstraint('organizacion_id', 'usuario_id', name='uq_membresias_org_usuario'),)
+    __table_args__ = (
+        UniqueConstraint('organizacion_id', 'usuario_id', name='uq_membresias_org_usuario'),
+        # Destino de la FK compuesta de inmuebles.asignado_membresia_id (migración 0005).
+        UniqueConstraint('organizacion_id', 'id', name='uq_membresias_org_id'),
+    )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organizacion_id: Mapped[UUID] = mapped_column(
@@ -120,6 +124,11 @@ class Inmueble(Base):
             'idx_inmuebles_org_codigo_referencia', 'organizacion_id', 'codigo_referencia', unique=True,
             postgresql_where=text('codigo_referencia IS NOT NULL'),
         ),
+        # La membresía asignada tiene que ser de la misma organización (migración 0005).
+        ForeignKeyConstraint(
+            ['organizacion_id', 'asignado_membresia_id'], ['membresias.organizacion_id', 'membresias.id'],
+            name='fk_inmuebles_asignado_org',
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
@@ -145,6 +154,8 @@ class Inmueble(Base):
     extras: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     descripcion: Mapped[str] = mapped_column(Text, default='')
     estado: Mapped[str] = mapped_column(String(20), default='borrador')
+    # Asesor dueño de la cartera (migración 0005); null = sin asignar.
+    asignado_membresia_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -74,12 +74,17 @@ Roles: `propietario`, `gerente`, `asesor`, `marketing`, `consulta`.
 | --- | --- |
 | Leer organización, inmuebles y medios | propietario, gerente, asesor, marketing, consulta |
 | Crear inmueble | propietario, gerente, asesor |
-| Editar inmueble | propietario, gerente |
-| Subir fotografías | propietario, gerente |
+| Editar inmueble | propietario, gerente; asesor solo los de su cartera |
+| Subir fotografías | propietario, gerente; asesor solo en los de su cartera |
+| Editar la marca de la organización | propietario |
 | Gestionar miembros (revocar membresías) | propietario |
 
-El asesor aún no puede editar inmuebles ni subir fotos: falta `asignado_membresia_id` para
-limitarlo a su cartera, y se bloquea en vez de conceder acceso amplio.
+Asesor por cartera (migración `0005`): cada inmueble puede llevar `asignado_membresia_id`, la
+membresía del asesor dueño, con FK compuesta que exige que sea de la misma organización
+(asignar una membresía de otra organización devuelve `422`). El asesor edita y sube fotos solo
+de inmuebles asignados a su membresía; al crear sin asignado se le asigna a sí mismo, no puede
+crear para otra membresía ni reasignar. Propietario y gerente asignan, reasignan y desasignan
+(`asignado_membresia_id: null`) libremente dentro de la organización.
 
 ## Inmuebles
 

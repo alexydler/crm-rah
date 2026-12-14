@@ -73,6 +73,25 @@ def _media_out(ctx: Contexto, media: InmuebleMedia, storage: Storage) -> MediaOu
     )
 
 
+def _validar_asignado(db: Session, ctx: Contexto, asignado_membresia_id: UUID | None) -> None:
+    """La membresía asignada tiene que existir en esta organización (la FK compuesta
+    de la migración 0005 es la segunda barrera; esto da un 422 claro en vez de un 500)."""
+    if asignado_membresia_id is None:
+        return
+    existe = db.scalar(
+        select(Membresia.id).where(
+            Membresia.organizacion_id == ctx.organizacion_id, Membresia.id == asignado_membresia_id)
+    )
+    if existe is None:
+        raise HTTPException(422, 'La membresía asignada no pertenece a esta organización')
+
+
+def _exigir_cartera(ctx: Contexto, inmueble: Inmueble) -> None:
+    """Propietario y gerente editan toda la cartera; el asesor solo la suya."""
+    if ctx.rol == 'asesor' and inmueble.asignado_membresia_id != ctx.membresia_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, 'El inmueble no está asignado a tu cartera')
+
+
 def _es_referencia_duplicada(exc: IntegrityError) -> bool:
     return 'idx_inmuebles_org_codigo_referencia' in str(exc.orig)
 
@@ -178,7 +197,17 @@ def listar_inmuebles(
 def crear_inmueble(
     payload: InmuebleCreateV2, ctx: Contexto = Depends(requiere(CREAR_INMUEBLE)), db: Session = Depends(get_db),
 ):
-    inmueble = Inmueble(**payload.model_dump(), organizacion_id=ctx.organizacion_id)
+    datos = payload.model_dump()
+    if ctx.rol == 'asesor':
+        # El asesor crea para su cartera: sin asignado se le asigna a sí mismo y no
+        # puede asignar inmuebles a otra membresía.
+        if datos['asignado_membresia_id'] is None:
+            datos['asignado_membresia_id'] = ctx.membresia_id
+        elif datos['asignado_membresia_id'] != ctx.membresia_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, 'Un asesor solo crea inmuebles para su cartera')
+    else:
+        _validar_asignado(db, ctx, datos['asignado_membresia_id'])
+    inmueble = Inmueble(**datos, organizacion_id=ctx.organizacion_id)
     db.add(inmueble)
     try:
         db.flush()
@@ -202,13 +231,18 @@ def leer_inmueble(inmueble_id: UUID, ctx: Contexto = Depends(requiere(LEER)), db
 @router.patch(ORG + '/inmuebles/{inmueble_id}', response_model=InmuebleOutV2)
 def editar_inmueble(
     inmueble_id: UUID, payload: InmueblePatchV2,
-    ctx: Contexto = Depends(requiere(EDITAR_INMUEBLE)), db: Session = Depends(get_db),
+    ctx: Contexto = Depends(requiere(EDITAR_INMUEBLE | {'asesor'})), db: Session = Depends(get_db),
 ):
     inmueble = _inmueble_de_org(db, ctx, inmueble_id)
+    _exigir_cartera(ctx, inmueble)
     try:
         cambios = payload.cambios()
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if 'asignado_membresia_id' in cambios:
+        if ctx.rol == 'asesor':
+            raise HTTPException(status.HTTP_403_FORBIDDEN, 'Un asesor no reasigna inmuebles')
+        _validar_asignado(db, ctx, cambios['asignado_membresia_id'])
     for campo, valor in cambios.items():
         setattr(inmueble, campo, valor)
     inmueble.actualizado_en = func.now()
@@ -249,11 +283,12 @@ async def subir_media(
     inmueble_id: UUID,
     archivo: UploadFile = File(...),
     etiqueta_estancia: str | None = Form(default=None, max_length=60),
-    ctx: Contexto = Depends(requiere(SUBIR_MEDIA)),
+    ctx: Contexto = Depends(requiere(SUBIR_MEDIA | {'asesor'})),
     db: Session = Depends(get_db),
     storage: Storage = Depends(get_storage),
 ):
-    _inmueble_de_org(db, ctx, inmueble_id)  # antes de leer/guardar nada
+    inmueble = _inmueble_de_org(db, ctx, inmueble_id)  # antes de leer/guardar nada
+    _exigir_cartera(ctx, inmueble)
     contenido, content_type, extension = await leer_imagen_validada(archivo)
     key = clave_original(ctx.organizacion_id, inmueble_id, extension)
     storage.put(key, contenido, content_type)

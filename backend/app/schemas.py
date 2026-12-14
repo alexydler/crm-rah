@@ -69,6 +69,10 @@ Rol = Literal['propietario', 'gerente', 'asesor', 'marketing', 'consulta']
 class InmuebleCreateV2(InmuebleCreate):
     model_config = ConfigDict(extra='forbid')
 
+    # Membresía del asesor dueño de la cartera; debe ser de la misma organización.
+    # Si crea un asesor y no lo envía, se le asigna a sí mismo.
+    asignado_membresia_id: UUID | None = None
+
 
 class InmueblePatchV2(BaseModel):
     """Campos editables; todos opcionales. Los campos requeridos en creación no aceptan null."""
@@ -94,6 +98,7 @@ class InmueblePatchV2(BaseModel):
     extras: dict[str, Any] | None = None
     descripcion: str | None = Field(default=None, max_length=10000)
     estado: Estado | None = None
+    asignado_membresia_id: UUID | None = None
 
     NO_NULL: ClassVar[tuple[str, ...]] = ('titulo', 'tipo', 'operacion', 'precio', 'moneda', 'zona', 'extras', 'descripcion', 'estado')
 
@@ -112,6 +117,7 @@ class InmueblePatchV2(BaseModel):
 
 class InmuebleOutV2(InmuebleOut):
     organizacion_id: UUID
+    asignado_membresia_id: UUID | None = None
 
 
 class OrganizacionOut(BaseModel):

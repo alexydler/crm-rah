@@ -16,9 +16,10 @@ from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .models import Membresia, Organizacion, Usuario as UsuarioDB
 
-# Permisos por acción (primera iteración, ver docs/ARQUITECTURA_MULTIAGENCIA.md).
-# `asesor` aún no puede editar/subir fotos: falta `asignado_membresia_id` para limitarlo a su
-# cartera; se bloquea en vez de conceder acceso amplio.
+# Permisos por acción (ver docs/ARQUITECTURA_MULTIAGENCIA.md).
+# EDITAR_INMUEBLE y SUBIR_MEDIA son los roles con acceso a toda la cartera; el `asesor`
+# también puede, pero solo sobre inmuebles con asignado_membresia_id == su membresía
+# (migración 0005, comprobado en api_v2 tras cargar el inmueble).
 LEER = frozenset({'propietario', 'gerente', 'asesor', 'marketing', 'consulta'})
 CREAR_INMUEBLE = frozenset({'propietario', 'gerente', 'asesor'})
 EDITAR_INMUEBLE = frozenset({'propietario', 'gerente'})

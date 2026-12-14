@@ -109,7 +109,7 @@ def admin_engine(pg_admin_url):
         with eng.begin() as conn:
             Base.metadata.create_all(conn)
             for f in ('rls_espejo_0001.sql', 'rls_espejo_0002.sql', 'rls_espejo_0003.sql',
-                      'rls_espejo_0004.sql'):
+                      'rls_espejo_0004.sql', 'rls_espejo_0005.sql'):
                 conn.exec_driver_sql((SQL_DIR / f).read_text())
     with eng.begin() as conn:
         conn.exec_driver_sql(f"""

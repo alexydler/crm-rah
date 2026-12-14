@@ -15,15 +15,18 @@ SUB_B = 'sub-demo-b'          # propietario de B
 SUB_AB = 'sub-demo-ab'        # gerente en A y en B
 SUB_MKT = 'sub-demo-mkt'      # marketing en A
 SUB_CONS = 'sub-demo-consulta'  # consulta en A
+SUB_ASESOR_A = 'sub-demo-asesor-a'    # asesor en A
+SUB_ASESOR_A2 = 'sub-demo-asesor-a2'  # otro asesor en A
 SUB_SUSP = 'sub-demo-susp'    # propietario de org suspendida
 SUB_NADIE = 'sub-demo-sin-membresia'  # existe en `usuarios`, sin membresías
 SUB_DESCONOCIDO = 'sub-demo-no-provisionado'  # token válido, sin fila en `usuarios`
 
-USUARIOS = [SUB_A, SUB_B, SUB_AB, SUB_MKT, SUB_CONS, SUB_SUSP, SUB_NADIE]
+USUARIOS = [SUB_A, SUB_B, SUB_AB, SUB_MKT, SUB_CONS, SUB_ASESOR_A, SUB_ASESOR_A2, SUB_SUSP, SUB_NADIE]
 
 MEMBRESIAS = [
     (ORG_A, SUB_A, 'propietario'), (ORG_B, SUB_B, 'propietario'),
     (ORG_A, SUB_AB, 'gerente'), (ORG_B, SUB_AB, 'gerente'),
     (ORG_A, SUB_MKT, 'marketing'), (ORG_A, SUB_CONS, 'consulta'),
+    (ORG_A, SUB_ASESOR_A, 'asesor'), (ORG_A, SUB_ASESOR_A2, 'asesor'),
     (ORG_SUSP, SUB_SUSP, 'propietario'),
 ]
