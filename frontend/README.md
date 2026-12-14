@@ -94,8 +94,9 @@ interface UsuarioActual {
 ```
 
 `MediaAsset` incluye `inmueble_id`. Los endpoints de marca (`GET`/`PATCH
-/api/v2/organizaciones/{org_id}/marca`) están definidos en el contrato y el frontend ya los
-consulta y edita, pero el backend aún no los implementa. El adaptador falla de forma cerrada ante
+/api/v2/organizaciones/{org_id}/marca`) están implementados en el backend (migración `0003`) y
+el frontend los consulta y edita en la pantalla `/marca` (edición solo para el propietario; el
+resto de roles la ve en solo lectura). El adaptador falla de forma cerrada ante
 datos estructurales incompatibles; no añadir endpoints alternativos, omitir autorización o usar
 silenciosamente mocks.
 
@@ -131,9 +132,12 @@ Verificado el 2026-12-14 en un clon limpio de `main` (Node 24):
 
 - `npm ci --ignore-scripts --no-audit --no-fund`: OK.
 - `npm run typecheck`: PASS.
-- `npm test`: 26/26 PASS. Incluye cliente real con transporte controlado, mock A/B, referencia
-  por agencia, 401/403/404/409, medios, cancelación, sesión/transacción, proxy/CSRF/401 tardío
-  y OIDC/JWKS con IdP local efímero.
+- `npm test`: 28/28 PASS. Incluye cliente real con transporte controlado, mock A/B, referencia
+  por agencia, 401/403/404/409, medios, marca (lectura por organización, edición solo
+  propietario), cancelación, sesión/transacción, proxy/CSRF/401 tardío y OIDC/JWKS con IdP
+  local efímero.
+- `npm run build`: PASS en modo mock y con `NEXT_PUBLIC_USE_MOCKS=false` (ruta `/marca`
+  incluida).
 
 Resultados de la entrega del Sprint 02 en la Mac del integrador:
 

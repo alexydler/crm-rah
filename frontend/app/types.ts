@@ -24,6 +24,16 @@ export interface Inmueble {
   extras?: Record<string, unknown>;
   descripcion?: string;
   estado: Estado;
+  asignado_membresia_id?: string | null;
+}
+export interface Marca {
+  organizacion_id: string;
+  nombre_publico: string;
+  logo_asset_id: string | null;
+  color_primario: string;
+  color_secundario: string;
+  whatsapp_comercial: string | null;
+  pie_publicaciones: string;
 }
 export interface MediaAsset {
   id: string;

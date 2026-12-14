@@ -99,8 +99,10 @@ test("cliente real conserva 401/403/404/409/413/422/503 y rechaza respuesta de o
   await assert.rejects(api.getInmuebles(CARACAS), rejectsStatus(404));
 });
 test("allowlist BFF no permite rutas ficticias, v1, escalada o IDs inválidos", () => {
-  for (const path of ["/api/v2/me", "/api/v2/me/organizaciones", `/api/v2/organizaciones/${CARACAS}`, `/api/v2/organizaciones/${CARACAS}/inmuebles`]) assert.equal(allowedV2Path(path, "GET"), true);
-  for (const path of ["/api/v1/inmuebles", "/api/v2/render", "/api/v2/organizaciones", "/api/v2/me/token", "/api/v2/organizaciones/../inmuebles", `/api/v2/organizaciones/${CARACAS}/marca`, `/api/v2/organizaciones/${CARACAS}/miembros`, `/api/v2/organizaciones/${CARACAS}/inmuebles/falso`]) assert.equal(allowedV2Path(path, "GET"), false);
+  for (const path of ["/api/v2/me", "/api/v2/me/organizaciones", `/api/v2/organizaciones/${CARACAS}`, `/api/v2/organizaciones/${CARACAS}/inmuebles`, `/api/v2/organizaciones/${CARACAS}/marca`]) assert.equal(allowedV2Path(path, "GET"), true);
+  assert.equal(allowedV2Path(`/api/v2/organizaciones/${CARACAS}/marca`, "PATCH"), true);
+  assert.equal(allowedV2Path(`/api/v2/organizaciones/${CARACAS}/marca`, "DELETE"), false);
+  for (const path of ["/api/v1/inmuebles", "/api/v2/render", "/api/v2/organizaciones", "/api/v2/me/token", "/api/v2/organizaciones/../inmuebles", `/api/v2/organizaciones/${CARACAS}/miembros`, `/api/v2/organizaciones/${CARACAS}/inmuebles/falso`]) assert.equal(allowedV2Path(path, "GET"), false);
   assert.equal(allowedV2Path(`/api/v2/organizaciones/${CARACAS}/inmuebles`, "DELETE"), false);
   assert.equal(allowedV2Path(`/api/v2/organizaciones/${CARACAS}/membresias/${VALENCIA}`, "DELETE"), false);
 });
@@ -165,4 +167,36 @@ test("no normaliza decimales numéricos del backend ni convierte monedas", async
 test("una ficha real no puede responder con otro ID dentro de la misma agencia", async () => {
   const api = createRealApi((async () => Response.json({ ...input, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", organizacion_id: CARACAS })) as typeof fetch);
   await assert.rejects(api.getInmueble(CARACAS, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"), rejectsStatus(404));
+});
+
+test("marca mock: lectura por organización y edición solo propietario", async () => {
+  const api = createMockApi();
+  const marcaA = await api.getMarca(CARACAS);
+  assert.equal(marcaA.organizacion_id, CARACAS);
+  assert.equal(marcaA.nombre_publico, "Inmobiliaria DEMO Caracas");
+  // DEMO_USER es gerente en Caracas y asesor en Valencia: no puede editar ninguna marca.
+  await assert.rejects(api.updateMarca(CARACAS, { nombre_publico: "Otra DEMO" }), rejectsStatus(403));
+  await assert.rejects(api.updateMarca(VALENCIA, { nombre_publico: "Otra DEMO" }), rejectsStatus(403));
+
+  const propietario = structuredClone(DEMO_USER);
+  propietario.organizaciones[0].rol = "propietario";
+  const apiProp = createMockApi(propietario);
+  const editada = await apiProp.updateMarca(CARACAS, { nombre_publico: "Caracas Prime DEMO", color_primario: "#0A3D62" });
+  assert.equal(editada.nombre_publico, "Caracas Prime DEMO");
+  assert.equal((await apiProp.getMarca(CARACAS)).color_primario, "#0A3D62");
+  // La marca de Valencia no se toca al editar la de Caracas.
+  assert.equal((await apiProp.getMarca(VALENCIA)).nombre_publico, "Inmobiliaria DEMO Valencia");
+  await assert.rejects(apiProp.updateMarca(CARACAS, { color_primario: "azul" }), rejectsStatus(422));
+  await assert.rejects(apiProp.updateMarca(CARACAS, { nombre_publico: null } as never), rejectsStatus(422));
+});
+test("marca real: rechaza respuesta de otra organización o colores inválidos", async () => {
+  const base = { organizacion_id: CARACAS, nombre_publico: "DEMO", logo_asset_id: null,
+    color_primario: "#1B6C80", color_secundario: "#FFFFFF", whatsapp_comercial: null,
+    pie_publicaciones: "Información sujeta a verificación" };
+  const ok = createRealApi((async () => Response.json(base)) as typeof fetch);
+  assert.equal((await ok.getMarca(CARACAS)).nombre_publico, "DEMO");
+  const ajena = createRealApi((async () => Response.json({ ...base, organizacion_id: VALENCIA })) as typeof fetch);
+  await assert.rejects(ajena.getMarca(CARACAS), rejectsStatus(404));
+  const invalida = createRealApi((async () => Response.json({ ...base, color_primario: "azul" })) as typeof fetch);
+  await assert.rejects(invalida.getMarca(CARACAS), rejectsStatus(502));
 });

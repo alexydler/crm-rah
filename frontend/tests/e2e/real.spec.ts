@@ -40,7 +40,9 @@ test("OIDC no configurado o callback sin transacción falla de forma cerrada", a
   expect(callback.headers().location).toBe("http://localhost:3100/login?error=autenticacion");
   expect(callback.headers()["set-cookie"] || "").not.toContain("crm_bff_session=");
   expect((await request.post("/auth/logout", { headers: { Origin: "https://ajeno.invalid" } })).status()).toBe(403);
-  for (const path of ["/api/v2/render", "/api/v2/organizaciones", `/api/v2/organizaciones/${org}/marca`]) expect((await request.get(path)).status()).toBe(404);
+  for (const path of ["/api/v2/render", "/api/v2/organizaciones"]) expect((await request.get(path)).status()).toBe(404);
+  // La marca ya es ruta permitida del BFF: sin sesión responde 401, no 404.
+  expect((await request.get(`/api/v2/organizaciones/${org}/marca`)).status()).toBe(401);
   expect((await request.delete(`/api/v2/organizaciones/${org}/membresias/${otherOrg}`)).status()).toBe(405);
 });
 test("cliente real presenta 403 sin mostrar la cartera", async ({ page }) => {

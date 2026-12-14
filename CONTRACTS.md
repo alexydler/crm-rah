@@ -5,8 +5,9 @@ arquitectura multiagencia y la API v2 de `docs/ARQUITECTURA_MULTIAGENCIA.md` y
 `docs/CONTRATO_API_V2_PROPUESTO.md` se implementaron en el Sprint 02 y están fusionadas en
 `main` (commit `8c0debb`): autenticación OIDC, membresía verificada en BD en cada request,
 permisos por rol y RLS por organización existen y están probados en local con datos ficticios
-(ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). Siguen pendientes los endpoints de marca e
-invitaciones, la auditoría persistente y el asesor por cartera. No declarar el sistema listo
+(ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). Marca, auditoría persistente y asesor por cartera están implementados en la rama
+`cierre-sprint02` (migraciones `0003`–`0005`); siguen pendientes las invitaciones y el E2E del
+frontend contra el stack real. No declarar el sistema listo
 para producción ni para datos reales. Antes de cambiar este archivo, revisar impacto con los
 tres agentes.
 
@@ -116,7 +117,7 @@ Código HTTP de validación: `422`. El modelo de error sigue FastAPI: `{"detail"
 1. Producto multiempresa: cada inmobiliaria es `organizacion` con `organizacion_id` en todo recurso privado.
 2. API `/api/v2/organizaciones/{organizacion_id}/...`, identidad OIDC y membresía validada en BD en cada request, permisos por rol (ver tabla en `docs/CONTRATO_API_V2_PROPUESTO.md`).
 3. PostgreSQL RLS + FK compuestas, prefijos privados S3 (`organizaciones/{org}/inmuebles/{id}/originales/...`) y URLs temporales tras autorización; nunca fiarse del org id enviado por el cliente.
-4. Marca/branding por empresa: contrato definido, endpoints de backend pendientes; misma plataforma, clientes/carteras aislados.
-5. Migraciones Alembic `0001` (esquema, RLS, rol `rah_app` sin BYPASSRLS) y `0002` (lectura por `app.usuario_sub`); cada cambio de esquema va en una migración nueva, nunca editar `0001` ni `0002`, y `db/init.sql` no actualiza volúmenes existentes.
-6. Pruebas de aislamiento A/B del Sprint 02 ejecutadas en local: backend pytest 68/68 contra PostgreSQL real y E2E 39/39 contra Docker real (ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). No habilitan datos reales ni producción.
+4. Marca/branding por empresa: contrato definido y endpoints implementados (migración `0003`, GET para todos los roles, PATCH solo propietario); misma plataforma, clientes/carteras aislados.
+5. Migraciones Alembic `0001` (esquema, RLS, rol `rah_app` sin BYPASSRLS), `0002` (lectura por `app.usuario_sub`), `0003` (marca), `0004` (auditoría) y `0005` (asesor por cartera); cada cambio de esquema va en una migración nueva, nunca editar `0001` ni `0002`, y `db/init.sql` no actualiza volúmenes existentes.
+6. Pruebas de aislamiento A/B del Sprint 02 ejecutadas en local: backend pytest 89/89 contra PostgreSQL real (también contra los SQL reales `init.sql` + `0001`–`0005`) y E2E 39/39 contra Docker real (ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). No habilitan datos reales ni producción.
 7. Ver `docs/SPRINT_02_MULTIAGENCIA.md`; las secciones v0.2 anteriores describen el prototipo y su API v1, hoy deshabilitada por defecto.

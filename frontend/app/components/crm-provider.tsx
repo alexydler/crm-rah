@@ -109,6 +109,10 @@ function OrganizationFrame({ children }: { children: ReactNode }) {
   return <div>
     <header className="header"><div className="wrap header-inner">
       <Link href="/" className="brand"><span className="brand-logo" aria-hidden="true">R</span><span>{organizacion.nombre_comercial}</span></Link>
+      <nav className="session-controls" aria-label="Secciones">
+        <Link href="/" className="button">Inmuebles</Link>
+        <Link href="/marca" className="button">Marca</Link>
+      </nav>
       <div className="session-controls">
         {organizaciones.length > 1 && <label className="field">Inmobiliaria<select value={organizacion.id} onChange={e => selectOrganizacion(e.target.value)}>{organizaciones.map(org => <option key={org.id} value={org.id}>{org.nombre_comercial}</option>)}</select></label>}
         <span className="env-chip">{USE_MOCKS ? "DEMO · MOCK" : "DEMO · API V2"}</span>
