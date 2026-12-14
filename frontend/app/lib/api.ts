@@ -1,4 +1,4 @@
-import type { Estado, Inmueble, MediaAsset, Tipo } from "../types";
+import type { Estado, Inmueble, Marca, MediaAsset, Tipo } from "../types";
 
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,6 +9,8 @@ export interface Organizacion { id: string; slug: string; nombre_comercial: stri
 export interface UsuarioActual { sub: string; email: string | null; nombre: string | null; organizaciones: Organizacion[] }
 export const canCreateInmueble = (rol: Rol) => ["propietario", "gerente", "asesor"].includes(rol);
 export const canEditInmueble = (rol: Rol) => ["propietario", "gerente"].includes(rol);
+export const canEditMarca = (rol: Rol) => rol === "propietario";
+export type MarcaUpdate = Partial<Omit<Marca, "organizacion_id">>;
 export type InmuebleCreate = Omit<Inmueble, "id" | "organizacion_id">;
 export type InmuebleUpdate = Partial<InmuebleCreate>;
 export interface Filtros { tipo?: Tipo; estado?: Estado }
@@ -20,6 +22,8 @@ export interface ApiClient {
   createInmueble(org: string, input: InmuebleCreate, signal?: AbortSignal): Promise<Inmueble>;
   getInmueble(org: string, id: string, signal?: AbortSignal): Promise<Inmueble>;
   updateInmueble(org: string, id: string, input: InmuebleUpdate, signal?: AbortSignal): Promise<Inmueble>;
+  getMarca(org: string, signal?: AbortSignal): Promise<Marca>;
+  updateMarca(org: string, input: MarcaUpdate, signal?: AbortSignal): Promise<Marca>;
   getMedia(org: string, id: string, signal?: AbortSignal): Promise<MediaAsset[]>;
   uploadMedia(org: string, id: string, archivo: File, etiqueta?: string, signal?: AbortSignal): Promise<MediaAsset>;
   clearOrganization(org: string): void;
@@ -69,6 +73,7 @@ export function allowedV2Path(path: string, method: string): boolean {
   const parts = path.split("/");
   if (parts.slice(0, 4).join("/") !== "/api/v2/organizaciones" || !UUID.test(parts[4] || "")) return false;
   if (parts.length === 5) return method === "GET";
+  if (parts.length === 6 && parts[5] === "marca") return ["GET", "PATCH"].includes(method);
   if (parts[5] !== "inmuebles") return false;
   if (parts.length === 6) return ["GET", "POST"].includes(method);
   if (!UUID.test(parts[6] || "")) return false;
@@ -96,6 +101,15 @@ export function createRealApi(transport: typeof fetch = fetch): ApiClient {
   function property(item: Inmueble, org: string, id?: string): Inmueble {
     if (item?.organizacion_id !== org || (id && item.id !== id)) throw new ApiError(404);
     if (!UUID.test(item.id) || typeof item.precio !== "string" || !["USD", "VES"].includes(item.moneda) || [item.m2_construidos, item.m2_parcela].some(value => value != null && typeof value !== "string")) throw new ApiError(502);
+    return item;
+  }
+  function marca(item: Marca, org: string): Marca {
+    if (item?.organizacion_id !== org) throw new ApiError(404);
+    const color = /^#[0-9A-Fa-f]{6}$/;
+    if (typeof item.nombre_publico !== "string" || !color.test(item.color_primario) || !color.test(item.color_secundario)
+      || (item.logo_asset_id !== null && !UUID.test(item.logo_asset_id))
+      || (item.whatsapp_comercial !== null && typeof item.whatsapp_comercial !== "string")
+      || typeof item.pie_publicaciones !== "string") throw new ApiError(502);
     return item;
   }
   function asset(item: MediaAsset, id: string): MediaAsset {
@@ -130,6 +144,12 @@ export function createRealApi(transport: typeof fetch = fetch): ApiClient {
     createInmueble: async (org, input, signal) => property(await request(`${orgPath(org)}/inmuebles`, signal, body("POST", input)), org),
     getInmueble: async (org, id, signal) => property(await request(inmueblePath(org, id), signal), org, id),
     updateInmueble: async (org, id, input, signal) => property(await request(inmueblePath(org, id), signal, body("PATCH", input)), org, id),
+    async getMarca(org, signal) {
+      return marca(await request(`${orgPath(org)}/marca`, signal), org);
+    },
+    async updateMarca(org, input, signal) {
+      return marca(await request(`${orgPath(org)}/marca`, signal, body("PATCH", input)), org);
+    },
     async getMedia(org, id, signal) {
       const items = await request<MediaAsset[]>(`${inmueblePath(org, id)}/media`, signal);
       if (!Array.isArray(items)) throw new ApiError(502);

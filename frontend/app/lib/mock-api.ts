@@ -1,5 +1,5 @@
-import { ApiError, canCreateInmueble, canEditInmueble, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate, type Organizacion, type UsuarioActual } from "./api";
-import type { Inmueble, MediaAsset } from "../types";
+import { ApiError, canCreateInmueble, canEditInmueble, canEditMarca, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate, type MarcaUpdate, type Organizacion, type UsuarioActual } from "./api";
+import type { Inmueble, Marca, MediaAsset } from "../types";
 
 export const CARACAS = "11111111-1111-4111-8111-111111111111";
 export const VALENCIA = "22222222-2222-4222-8222-222222222222";
@@ -22,6 +22,11 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
     m2_construidos: "88.00", habitaciones: 3, banos: 2, estado: "borrador",
     descripcion: "Solo datos ficticios para probar el frontend. No es una oferta inmobiliaria.",
   }]);
+  const marcas = new Map<string, Marca>(organizaciones.map(org => [org.id, {
+    organizacion_id: org.id, nombre_publico: org.nombre_comercial, logo_asset_id: null,
+    color_primario: "#1B6C80", color_secundario: "#FFFFFF", whatsapp_comercial: null,
+    pie_publicaciones: "Información sujeta a verificación",
+  }]));
   const media = new Map<string, { asset: Omit<MediaAsset, "url_temporal">; archivo: File }[]>();
   const urls = new Map<string, string>();
   function session(signal?: AbortSignal) {
@@ -81,6 +86,23 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
       validate(org, updated, id);
       Object.assign(item, updated);
       return structuredClone(item);
+    },
+    async getMarca(org, signal) {
+      member(org, signal);
+      return structuredClone(marcas.get(org)!);
+    },
+    async updateMarca(org, input: MarcaUpdate, signal) {
+      const membership = member(org, signal);
+      if (!canEditMarca(membership.rol)) throw new ApiError(403);
+      const cambios = writeInput(input);
+      const color = /^#[0-9A-Fa-f]{6}$/;
+      if (("nombre_publico" in cambios && (!cambios.nombre_publico || cambios.nombre_publico.trim().length < 2))
+        || ("color_primario" in cambios && !color.test(cambios.color_primario || ""))
+        || ("color_secundario" in cambios && !color.test(cambios.color_secundario || ""))
+        || ("pie_publicaciones" in cambios && cambios.pie_publicaciones === null)) throw new ApiError(422);
+      const actualizada = { ...marcas.get(org)!, ...cambios };
+      marcas.set(org, actualizada);
+      return structuredClone(actualizada);
     },
     async getMedia(org, id, signal) {
       property(org, id, signal);

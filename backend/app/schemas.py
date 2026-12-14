@@ -69,6 +69,10 @@ Rol = Literal['propietario', 'gerente', 'asesor', 'marketing', 'consulta']
 class InmuebleCreateV2(InmuebleCreate):
     model_config = ConfigDict(extra='forbid')
 
+    # Membresía del asesor dueño de la cartera; debe ser de la misma organización.
+    # Si crea un asesor y no lo envía, se le asigna a sí mismo.
+    asignado_membresia_id: UUID | None = None
+
 
 class InmueblePatchV2(BaseModel):
     """Campos editables; todos opcionales. Los campos requeridos en creación no aceptan null."""
@@ -94,6 +98,7 @@ class InmueblePatchV2(BaseModel):
     extras: dict[str, Any] | None = None
     descripcion: str | None = Field(default=None, max_length=10000)
     estado: Estado | None = None
+    asignado_membresia_id: UUID | None = None
 
     NO_NULL: ClassVar[tuple[str, ...]] = ('titulo', 'tipo', 'operacion', 'precio', 'moneda', 'zona', 'extras', 'descripcion', 'estado')
 
@@ -112,6 +117,7 @@ class InmueblePatchV2(BaseModel):
 
 class InmuebleOutV2(InmuebleOut):
     organizacion_id: UUID
+    asignado_membresia_id: UUID | None = None
 
 
 class OrganizacionOut(BaseModel):
@@ -126,3 +132,36 @@ class MeOut(BaseModel):
     email: str | None = None
     nombre: str | None = None
     organizaciones: list[OrganizacionOut]
+
+
+class MarcaOut(BaseModel):
+    organizacion_id: UUID
+    nombre_publico: str
+    logo_asset_id: UUID | None
+    color_primario: str
+    color_secundario: str
+    whatsapp_comercial: str | None
+    pie_publicaciones: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MarcaPatch(BaseModel):
+    """Campos editables de la marca; todos opcionales. Solo propietario (ver tenancy)."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    nombre_publico: str | None = Field(default=None, min_length=2, max_length=160)
+    logo_asset_id: UUID | None = None
+    color_primario: str | None = Field(default=None, pattern=r'^#[0-9A-Fa-f]{6}$')
+    color_secundario: str | None = Field(default=None, pattern=r'^#[0-9A-Fa-f]{6}$')
+    whatsapp_comercial: str | None = Field(default=None, max_length=30)
+    pie_publicaciones: str | None = Field(default=None, max_length=200)
+
+    NO_NULL: ClassVar[tuple[str, ...]] = ('nombre_publico', 'color_primario', 'color_secundario', 'pie_publicaciones')
+
+    def cambios(self) -> dict[str, Any]:
+        data = self.model_dump(exclude_unset=True)
+        nulos = [k for k in self.NO_NULL if k in data and data[k] is None]
+        if nulos:
+            raise ValueError(f'No se admite null en: {", ".join(nulos)}')
+        return data

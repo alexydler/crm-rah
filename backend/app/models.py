@@ -58,7 +58,11 @@ class Membresia(Base):
     """Un usuario global puede tener varias membresías, una por organización."""
 
     __tablename__ = 'membresias'
-    __table_args__ = (UniqueConstraint('organizacion_id', 'usuario_id', name='uq_membresias_org_usuario'),)
+    __table_args__ = (
+        UniqueConstraint('organizacion_id', 'usuario_id', name='uq_membresias_org_usuario'),
+        # Destino de la FK compuesta de inmuebles.asignado_membresia_id (migración 0005).
+        UniqueConstraint('organizacion_id', 'id', name='uq_membresias_org_id'),
+    )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organizacion_id: Mapped[UUID] = mapped_column(
@@ -67,6 +71,46 @@ class Membresia(Base):
     usuario_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey('usuarios.id', ondelete='CASCADE'))
     rol: Mapped[str] = mapped_column(String(30))
     estatus: Mapped[str] = mapped_column(String(20), default='activa', server_default=text("'activa'"))
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MarcaOrganizacion(Base):
+    """Identidad visual de la agencia (migración 0003). Una fila por organización."""
+
+    __tablename__ = 'marca_organizacion'
+
+    organizacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('organizaciones.id', ondelete='CASCADE'), primary_key=True
+    )
+    nombre_publico: Mapped[str] = mapped_column(String(160))
+    # Sin FK todavía: no existe tabla de assets; el logo autorizado se enlazará al crearla.
+    logo_asset_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    color_primario: Mapped[str] = mapped_column(String(7), default='#1B6C80', server_default=text("'#1B6C80'"))
+    color_secundario: Mapped[str] = mapped_column(String(7), default='#FFFFFF', server_default=text("'#FFFFFF'"))
+    whatsapp_comercial: Mapped[str | None] = mapped_column(String(30))
+    pie_publicaciones: Mapped[str] = mapped_column(
+        String(200), default='Información sujeta a verificación',
+        server_default=text("'Información sujeta a verificación'"),
+    )
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuditoriaEvento(Base):
+    """Auditoría persistente (migración 0004). Solo identificadores, sin datos personales."""
+
+    __tablename__ = 'auditoria_eventos'
+    __table_args__ = (Index('idx_auditoria_org_creado', 'organizacion_id', 'creado_en'),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organizacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('organizaciones.id', ondelete='CASCADE')
+    )
+    usuario_sub: Mapped[str] = mapped_column(String(120))
+    membresia_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    accion: Mapped[str] = mapped_column(String(60))
+    objetivo_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    detalle: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -79,6 +123,11 @@ class Inmueble(Base):
         Index(
             'idx_inmuebles_org_codigo_referencia', 'organizacion_id', 'codigo_referencia', unique=True,
             postgresql_where=text('codigo_referencia IS NOT NULL'),
+        ),
+        # La membresía asignada tiene que ser de la misma organización (migración 0005).
+        ForeignKeyConstraint(
+            ['organizacion_id', 'asignado_membresia_id'], ['membresias.organizacion_id', 'membresias.id'],
+            name='fk_inmuebles_asignado_org',
         ),
     )
 
@@ -105,6 +154,8 @@ class Inmueble(Base):
     extras: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     descripcion: Mapped[str] = mapped_column(Text, default='')
     estado: Mapped[str] = mapped_column(String(20), default='borrador')
+    # Asesor dueño de la cartera (migración 0005); null = sin asignar.
+    asignado_membresia_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

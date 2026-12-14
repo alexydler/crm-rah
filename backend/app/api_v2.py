@@ -17,14 +17,15 @@ from sqlalchemy.orm import Session
 from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .imagenes import leer_imagen_validada
-from .models import Inmueble, InmuebleMedia, Membresia, Organizacion
+from .models import AuditoriaEvento, Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
 from .schemas import (
-    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MediaOut, MeOut, OrganizacionOut, Tipo,
+    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut,
+    OrganizacionOut, Tipo,
 )
 from .storage import Storage, clave_original, get_storage
 from .tenancy import (
-    CREAR_INMUEBLE, EDITAR_INMUEBLE, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto, membresias_activas,
-    requiere,
+    CREAR_INMUEBLE, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto,
+    membresias_activas, requiere,
 )
 
 router = APIRouter(prefix='/api/v2', tags=['v2'])
@@ -33,8 +34,16 @@ auditoria = logging.getLogger('rah.auditoria')
 ORG = '/organizaciones/{org_id}'
 
 
-def _audit(ctx: Contexto, accion: str, objetivo: UUID) -> None:
-    # Sin tokens, emails ni datos personales: solo identificadores.
+def _audit(db: Session, ctx: Contexto, accion: str, objetivo: UUID) -> None:
+    """Registra el evento en la misma transacción que la acción (el caller hace commit).
+
+    Sin tokens, emails ni datos personales: solo identificadores. Se mantiene también la
+    línea de log `rah.auditoria` para operación local.
+    """
+    db.add(AuditoriaEvento(
+        organizacion_id=ctx.organizacion_id, usuario_sub=ctx.usuario.sub, membresia_id=ctx.membresia_id,
+        accion=accion, objetivo_id=objetivo, detalle={},
+    ))
     auditoria.info('accion=%s org=%s sub=%s objetivo=%s', accion, ctx.organizacion_id, ctx.usuario.sub, objetivo)
 
 
@@ -62,6 +71,25 @@ def _media_out(ctx: Contexto, media: InmuebleMedia, storage: Storage) -> MediaOu
         etiqueta_estancia=media.etiqueta_estancia, orden=media.orden, content_type=media.content_type,
         url_temporal=storage.presign_get(ctx.organizacion_id, media.object_key),
     )
+
+
+def _validar_asignado(db: Session, ctx: Contexto, asignado_membresia_id: UUID | None) -> None:
+    """La membresía asignada tiene que existir en esta organización (la FK compuesta
+    de la migración 0005 es la segunda barrera; esto da un 422 claro en vez de un 500)."""
+    if asignado_membresia_id is None:
+        return
+    existe = db.scalar(
+        select(Membresia.id).where(
+            Membresia.organizacion_id == ctx.organizacion_id, Membresia.id == asignado_membresia_id)
+    )
+    if existe is None:
+        raise HTTPException(422, 'La membresía asignada no pertenece a esta organización')
+
+
+def _exigir_cartera(ctx: Contexto, inmueble: Inmueble) -> None:
+    """Propietario y gerente editan toda la cartera; el asesor solo la suya."""
+    if ctx.rol == 'asesor' and inmueble.asignado_membresia_id != ctx.membresia_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, 'El inmueble no está asignado a tu cartera')
 
 
 def _es_referencia_duplicada(exc: IntegrityError) -> bool:
@@ -101,8 +129,53 @@ def revocar_membresia(
     if membresia.id == ctx.membresia_id:
         raise HTTPException(status.HTTP_409_CONFLICT, 'No puedes revocar tu propia membresía')
     membresia.estatus = 'inactiva'
+    _audit(db, ctx, 'membresia.revocar', membresia_id)
     db.commit()
-    _audit(ctx, 'membresia.revocar', membresia_id)
+
+
+# ------------------------------------------------------------------ marca de la organización
+
+def _marca_de_org(db: Session, ctx: Contexto) -> MarcaOrganizacion | None:
+    return db.scalar(
+        select(MarcaOrganizacion).where(MarcaOrganizacion.organizacion_id == ctx.organizacion_id)
+    )
+
+
+@router.get(ORG + '/marca', response_model=MarcaOut)
+def leer_marca(ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db)):
+    marca = _marca_de_org(db, ctx)
+    if marca is not None:
+        return marca
+    # Organización sin fila de marca (creada tras la migración 0003): se devuelve la marca
+    # por defecto derivada de la organización, sin persistir nada en un GET.
+    org = db.get(Organizacion, ctx.organizacion_id)
+    return MarcaOut(
+        organizacion_id=ctx.organizacion_id, nombre_publico=org.nombre_comercial, logo_asset_id=None,
+        color_primario='#1B6C80', color_secundario='#FFFFFF', whatsapp_comercial=None,
+        pie_publicaciones='Información sujeta a verificación',
+    )
+
+
+@router.patch(ORG + '/marca', response_model=MarcaOut)
+def editar_marca(
+    payload: MarcaPatch, ctx: Contexto = Depends(requiere(EDITAR_MARCA)), db: Session = Depends(get_db),
+):
+    try:
+        cambios = payload.cambios()
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    marca = _marca_de_org(db, ctx)
+    if marca is None:
+        org = db.get(Organizacion, ctx.organizacion_id)
+        marca = MarcaOrganizacion(organizacion_id=ctx.organizacion_id, nombre_publico=org.nombre_comercial)
+        db.add(marca)
+    for campo, valor in cambios.items():
+        setattr(marca, campo, valor)
+    marca.actualizado_en = func.now()
+    _audit(db, ctx, 'marca.editar', ctx.organizacion_id)
+    db.commit()
+    db.refresh(marca)
+    return marca
 
 
 # ------------------------------------------------------------------ inmuebles
@@ -124,9 +197,22 @@ def listar_inmuebles(
 def crear_inmueble(
     payload: InmuebleCreateV2, ctx: Contexto = Depends(requiere(CREAR_INMUEBLE)), db: Session = Depends(get_db),
 ):
-    inmueble = Inmueble(**payload.model_dump(), organizacion_id=ctx.organizacion_id)
+    datos = payload.model_dump()
+    if ctx.rol == 'asesor':
+        # El asesor crea para su cartera: sin asignado se le asigna a sí mismo y no
+        # puede asignar inmuebles a otra membresía.
+        if datos['asignado_membresia_id'] is None:
+            datos['asignado_membresia_id'] = ctx.membresia_id
+        elif datos['asignado_membresia_id'] != ctx.membresia_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, 'Un asesor solo crea inmuebles para su cartera')
+    else:
+        _validar_asignado(db, ctx, datos['asignado_membresia_id'])
+    inmueble = Inmueble(**datos, organizacion_id=ctx.organizacion_id)
     db.add(inmueble)
     try:
+        db.flush()
+        db.refresh(inmueble)
+        _audit(db, ctx, 'inmueble.crear', inmueble.id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -134,7 +220,6 @@ def crear_inmueble(
             raise HTTPException(status.HTTP_409_CONFLICT, 'Referencia duplicada en esta organización') from None
         raise
     db.refresh(inmueble)
-    _audit(ctx, 'inmueble.crear', inmueble.id)
     return inmueble
 
 
@@ -146,16 +231,22 @@ def leer_inmueble(inmueble_id: UUID, ctx: Contexto = Depends(requiere(LEER)), db
 @router.patch(ORG + '/inmuebles/{inmueble_id}', response_model=InmuebleOutV2)
 def editar_inmueble(
     inmueble_id: UUID, payload: InmueblePatchV2,
-    ctx: Contexto = Depends(requiere(EDITAR_INMUEBLE)), db: Session = Depends(get_db),
+    ctx: Contexto = Depends(requiere(EDITAR_INMUEBLE | {'asesor'})), db: Session = Depends(get_db),
 ):
     inmueble = _inmueble_de_org(db, ctx, inmueble_id)
+    _exigir_cartera(ctx, inmueble)
     try:
         cambios = payload.cambios()
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if 'asignado_membresia_id' in cambios:
+        if ctx.rol == 'asesor':
+            raise HTTPException(status.HTTP_403_FORBIDDEN, 'Un asesor no reasigna inmuebles')
+        _validar_asignado(db, ctx, cambios['asignado_membresia_id'])
     for campo, valor in cambios.items():
         setattr(inmueble, campo, valor)
     inmueble.actualizado_en = func.now()
+    _audit(db, ctx, 'inmueble.editar', inmueble.id)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -164,7 +255,6 @@ def editar_inmueble(
             raise HTTPException(status.HTTP_409_CONFLICT, 'Referencia duplicada en esta organización') from None
         raise
     db.refresh(inmueble)
-    _audit(ctx, 'inmueble.editar', inmueble.id)
     return inmueble
 
 
@@ -183,7 +273,8 @@ def listar_media(
     ).all()
     salida = [_media_out(ctx, m, storage) for m in items]
     if salida:
-        _audit(ctx, 'media.emitir_urls', inmueble_id)
+        _audit(db, ctx, 'media.emitir_urls', inmueble_id)
+        db.commit()
     return salida
 
 
@@ -192,11 +283,12 @@ async def subir_media(
     inmueble_id: UUID,
     archivo: UploadFile = File(...),
     etiqueta_estancia: str | None = Form(default=None, max_length=60),
-    ctx: Contexto = Depends(requiere(SUBIR_MEDIA)),
+    ctx: Contexto = Depends(requiere(SUBIR_MEDIA | {'asesor'})),
     db: Session = Depends(get_db),
     storage: Storage = Depends(get_storage),
 ):
-    _inmueble_de_org(db, ctx, inmueble_id)  # antes de leer/guardar nada
+    inmueble = _inmueble_de_org(db, ctx, inmueble_id)  # antes de leer/guardar nada
+    _exigir_cartera(ctx, inmueble)
     contenido, content_type, extension = await leer_imagen_validada(archivo)
     key = clave_original(ctx.organizacion_id, inmueble_id, extension)
     storage.put(key, contenido, content_type)
@@ -206,11 +298,13 @@ async def subir_media(
     )
     db.add(media)
     try:
+        db.flush()
+        db.refresh(media)
+        _audit(db, ctx, 'media.subir', media.id)
         db.commit()
     except Exception:
         db.rollback()
         storage.delete(key)  # no dejar objetos huérfanos sin fila
         raise
     db.refresh(media)
-    _audit(ctx, 'media.subir', media.id)
     return _media_out(ctx, media, storage)
