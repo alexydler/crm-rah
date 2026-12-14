@@ -92,6 +92,24 @@ class MarcaOrganizacion(Base):
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AuditoriaEvento(Base):
+    """Auditoría persistente (migración 0004). Solo identificadores, sin datos personales."""
+
+    __tablename__ = 'auditoria_eventos'
+    __table_args__ = (Index('idx_auditoria_org_creado', 'organizacion_id', 'creado_en'),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organizacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('organizaciones.id', ondelete='CASCADE')
+    )
+    usuario_sub: Mapped[str] = mapped_column(String(120))
+    membresia_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    accion: Mapped[str] = mapped_column(String(60))
+    objetivo_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    detalle: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Inmueble(Base):
     __tablename__ = 'inmuebles'
     __table_args__ = (

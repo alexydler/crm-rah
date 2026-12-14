@@ -88,7 +88,7 @@ limitarlo a su cartera, y se bloquea en vez de conceder acceso amplio.
 | GET | `/api/v2/organizaciones/{org_id}/inmuebles?tipo=&estado=` | Solo inmuebles de la organización, máximo 100, más recientes primero |
 | POST | `/api/v2/organizaciones/{org_id}/inmuebles` | 201, inmueble creado bajo org validada; `409` si la referencia ya existe en la organización |
 | GET | `/api/v2/organizaciones/{org_id}/inmuebles/{inmueble_id}` | Ficha de esa organización o 404 |
-| PATCH | `/api/v2/organizaciones/{org_id}/inmuebles/{inmueble_id}` | Actualiza campos permitidos; la auditoría hoy va solo al log `rah.auditoria` |
+| PATCH | `/api/v2/organizaciones/{org_id}/inmuebles/{inmueble_id}` | Actualiza campos permitidos; la acción queda en la auditoría persistente |
 | GET | `/api/v2/organizaciones/{org_id}/inmuebles/{inmueble_id}/media` | Lista autorizada de medios y URLs temporales de 900 s |
 | POST | `/api/v2/organizaciones/{org_id}/inmuebles/{inmueble_id}/media` | Sube medio privado, valida MIME y tamaño; `413` si supera 12 MiB |
 
@@ -129,3 +129,11 @@ El POST omite `id` y `organizacion_id`. El servidor los asigna. Dos organizacion
 ```
 
 No imprimir teléfonos, direcciones privadas de clientes ni fotografías no autorizadas en creatividades. Para logo, usar archivo autorizado almacenado en privado.
+
+## Auditoría persistente
+
+Crear y editar inmuebles, subir medios, emitir URLs firmadas, revocar membresías y editar la
+marca registran un evento en `auditoria_eventos` (migración `0004`) dentro de la misma
+transacción que la acción, con RLS por organización y sin tokens ni datos personales: solo
+`organizacion_id`, `usuario_sub`, `membresia_id`, `accion` y `objetivo_id`. La aplicación solo
+inserta y lee eventos; no los actualiza ni los borra.

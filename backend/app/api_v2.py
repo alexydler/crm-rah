@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .imagenes import leer_imagen_validada
-from .models import Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
+from .models import AuditoriaEvento, Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
 from .schemas import (
     Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut,
     OrganizacionOut, Tipo,
@@ -34,8 +34,16 @@ auditoria = logging.getLogger('rah.auditoria')
 ORG = '/organizaciones/{org_id}'
 
 
-def _audit(ctx: Contexto, accion: str, objetivo: UUID) -> None:
-    # Sin tokens, emails ni datos personales: solo identificadores.
+def _audit(db: Session, ctx: Contexto, accion: str, objetivo: UUID) -> None:
+    """Registra el evento en la misma transacción que la acción (el caller hace commit).
+
+    Sin tokens, emails ni datos personales: solo identificadores. Se mantiene también la
+    línea de log `rah.auditoria` para operación local.
+    """
+    db.add(AuditoriaEvento(
+        organizacion_id=ctx.organizacion_id, usuario_sub=ctx.usuario.sub, membresia_id=ctx.membresia_id,
+        accion=accion, objetivo_id=objetivo, detalle={},
+    ))
     auditoria.info('accion=%s org=%s sub=%s objetivo=%s', accion, ctx.organizacion_id, ctx.usuario.sub, objetivo)
 
 
@@ -102,8 +110,8 @@ def revocar_membresia(
     if membresia.id == ctx.membresia_id:
         raise HTTPException(status.HTTP_409_CONFLICT, 'No puedes revocar tu propia membresía')
     membresia.estatus = 'inactiva'
+    _audit(db, ctx, 'membresia.revocar', membresia_id)
     db.commit()
-    _audit(ctx, 'membresia.revocar', membresia_id)
 
 
 # ------------------------------------------------------------------ marca de la organización
@@ -145,9 +153,9 @@ def editar_marca(
     for campo, valor in cambios.items():
         setattr(marca, campo, valor)
     marca.actualizado_en = func.now()
+    _audit(db, ctx, 'marca.editar', ctx.organizacion_id)
     db.commit()
     db.refresh(marca)
-    _audit(ctx, 'marca.editar', ctx.organizacion_id)
     return marca
 
 
@@ -173,6 +181,9 @@ def crear_inmueble(
     inmueble = Inmueble(**payload.model_dump(), organizacion_id=ctx.organizacion_id)
     db.add(inmueble)
     try:
+        db.flush()
+        db.refresh(inmueble)
+        _audit(db, ctx, 'inmueble.crear', inmueble.id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -180,7 +191,6 @@ def crear_inmueble(
             raise HTTPException(status.HTTP_409_CONFLICT, 'Referencia duplicada en esta organización') from None
         raise
     db.refresh(inmueble)
-    _audit(ctx, 'inmueble.crear', inmueble.id)
     return inmueble
 
 
@@ -202,6 +212,7 @@ def editar_inmueble(
     for campo, valor in cambios.items():
         setattr(inmueble, campo, valor)
     inmueble.actualizado_en = func.now()
+    _audit(db, ctx, 'inmueble.editar', inmueble.id)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -210,7 +221,6 @@ def editar_inmueble(
             raise HTTPException(status.HTTP_409_CONFLICT, 'Referencia duplicada en esta organización') from None
         raise
     db.refresh(inmueble)
-    _audit(ctx, 'inmueble.editar', inmueble.id)
     return inmueble
 
 
@@ -229,7 +239,8 @@ def listar_media(
     ).all()
     salida = [_media_out(ctx, m, storage) for m in items]
     if salida:
-        _audit(ctx, 'media.emitir_urls', inmueble_id)
+        _audit(db, ctx, 'media.emitir_urls', inmueble_id)
+        db.commit()
     return salida
 
 
@@ -252,11 +263,13 @@ async def subir_media(
     )
     db.add(media)
     try:
+        db.flush()
+        db.refresh(media)
+        _audit(db, ctx, 'media.subir', media.id)
         db.commit()
     except Exception:
         db.rollback()
         storage.delete(key)  # no dejar objetos huérfanos sin fila
         raise
     db.refresh(media)
-    _audit(ctx, 'media.subir', media.id)
     return _media_out(ctx, media, storage)
