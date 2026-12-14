@@ -1,6 +1,8 @@
 # Frontend Sprint 02
 
-Trabajo en `sprint02-frontend`, worktree `crm-rah-vzla-frontend`. Todos los cambios de esta entrega pertenecen a `frontend/`. No implementa ni modifica FastAPI, Keycloak, PostgreSQL, RLS, MinIO o Compose. No utilizar datos reales ni desplegar como SaaS seguro hasta integrar y ejecutar la matriz A/B del Sprint 02.
+Frontend Next.js con BFF del CRM, fusionado en `main` con el resto del Sprint 02. No utilizar
+datos reales ni desplegar como SaaS seguro: queda pendiente la prueba E2E del frontend contra
+el stack real completa y lo listado en `docs/SEGURIDAD_ANTES_DE_PRODUCCION.md`.
 
 ## Arranque DEMO
 
@@ -63,27 +65,39 @@ El almacén local está limitado a 1000 entradas por tipo y caducidad, sirve par
 
 El proxy conserva errores HTTP, no devuelve detalles privados del upstream y desactiva caché. Mutaciones y logout comprueban Origin; hay límites de body y timeout. Un 401 upstream revoca solo la sesión capturada en servidor, sin un Set-Cookie tardío que pudiera borrar otro login. Un 401 del cliente limpia el ámbito y redirige a login; 403/404 muestran pantallas propias sin título, precio ni galería ajenos.
 
-## Coordinación pendiente del contrato
+## Contrato de identidad y organizaciones
 
-El documento v2 fija endpoints, ejemplo de inmueble y marca, pero **no define los JSON completos de identidad ni organizaciones ni enum de estatus de membresía**. Esta entrega NO modifica ese contrato ni afirma que el backend ya devuelve estos DTO. El adaptador tipado usa la siguiente **propuesta provisional para el integrador**, basada en las entidades del ADR:
+El backend del Sprint 02 ya devuelve los DTO reales de identidad y organizaciones, y el adaptador
+tipado de `app/lib/api.ts` los consume tal cual:
 
 ```ts
 // GET /api/v2/me
-type UsuarioActual = {
-  id: string; // UUID interno, no el subject OIDC
-  membresias: {
-    organizacion_id: string;
-    rol: "propietario" | "gerente" | "asesor" | "marketing" | "consulta";
-    estatus: "activa"; // propuesta para la membresía habilitada
-  }[];
-};
+type Rol = "propietario" | "gerente" | "asesor" | "marketing" | "consulta";
 
-// GET /api/v2/me/organizaciones -> Organizacion[]
+interface Organizacion {
+  id: string;
+  slug: string;
+  nombre_comercial: string;
+  rol: Rol; // rol del usuario en esa organización
+}
+
+interface UsuarioActual {
+  sub: string; // subject OIDC verificado
+  email: string | null;
+  nombre: string | null;
+  organizaciones: Organizacion[]; // solo membresías activas
+}
+
+// GET /api/v2/me/organizaciones -> Organizacion[] (array directo, sin paginación)
 // GET /api/v2/organizaciones/{org_id} -> Organizacion
-type Organizacion = { id: string; nombre_comercial: string };
+// El alias GET /api/v2/organizaciones NO existe.
 ```
 
-Confirmar también arrays directos frente a paginación, campos opcionales heredados v1 en inmueble v2 y la presencia de `inmueble_id` en MediaAsset. Si backend acuerda otra forma, adaptar y probar la decodificación en `app/lib/api.ts`, no añadir endpoints alternativos, omitir autorización o usar silenciosamente mocks. El adaptador falla de forma cerrada ante datos estructurales incompatibles.
+`MediaAsset` incluye `inmueble_id`. Los endpoints de marca (`GET`/`PATCH
+/api/v2/organizaciones/{org_id}/marca`) están definidos en el contrato y el frontend ya los
+consulta y edita, pero el backend aún no los implementa. El adaptador falla de forma cerrada ante
+datos estructurales incompatibles; no añadir endpoints alternativos, omitir autorización o usar
+silenciosamente mocks.
 
 La propiedad se marca DEMO al crearla. Fotografías mock usan object URLs locales, conservan bytes y se revocan al destruir el cliente; no prueban almacenamiento ni expiración S3. El backend real debe comprobar MIME real, tamaño, pertenencia y autorización antes de emitir URLs firmadas.
 
@@ -111,15 +125,25 @@ La suite real comprueba contra el BFF real el 401 sin sesión, redirección a lo
 
 No afirmar aislamiento PostgreSQL/RLS, permisos FastAPI ni MinIO verificados por estos tests. Quedan pendientes el walkthrough con Keycloak y API v2 reales, contratos aprobados, usuario de dos agencias, revocación efectiva, aislamiento de medios y matriz A/B completa. No se hicieron commits ni push.
 
-## Resultado de esta entrega
+## Estado de pruebas
 
-- `npm run build`: PASS con Next.js 16.4.6 y el modo mock predeterminado. También compiló con `NEXT_PUBLIC_USE_MOCKS=false`; el artefacto final quedó restaurado a mock.
+Verificado el 2026-12-14 en un clon limpio de `main` (Node 24):
+
+- `npm ci --ignore-scripts --no-audit --no-fund`: OK.
 - `npm run typecheck`: PASS.
-- `npm test`: 17/17 PASS. Incluye cliente real con transporte controlado, mock A/B, referencia por agencia, 401/403/404/409, medios, cancelación, sesión/transacción, proxy/CSRF/401 tardío y OIDC/JWKS con IdP local efímero.
+- `npm test`: 26/26 PASS. Incluye cliente real con transporte controlado, mock A/B, referencia
+  por agencia, 401/403/404/409, medios, cancelación, sesión/transacción, proxy/CSRF/401 tardío
+  y OIDC/JWKS con IdP local efímero.
+
+Resultados de la entrega del Sprint 02 en la Mac del integrador:
+
+- `npm run build`: PASS con Next.js 16.4.6 en modo mock y también con
+  `NEXT_PUBLIC_USE_MOCKS=false`.
 - `npm run test:e2e`: 10/10 PASS con Chrome local, escritorio y viewport móvil de 390 px.
-- `E2E_REAL=true npm run test:e2e` tras build real: 8/8 PASS, con el alcance de BFF real e interceptación visual descrito arriba.
-- `git diff --check`: PASS. Los cambios están exclusivamente en frontend; el worktree backend no se cambia de rama.
+- `E2E_REAL=true npm run test:e2e` tras build real: 8/8 PASS, con el alcance de BFF real e
+  interceptación visual descrito arriba.
 
-La primera instalación agotó timeout y dejó SWC truncado; se regeneró el lockfile completo de dependencias opcionales y se ejecutó `npm ci --ignore-scripts`. El build pasó después, sin desactivar TypeScript ni cambiar el compilador. Next actualizó automáticamente `next-env.d.ts`. Los primeros ensayos también corrigieron una API de tests no disponible en Node 22, selectores ambiguos de Playwright y carreras de lectura/sesión detectadas por revisión. No hay tests omitidos ni retries para ocultar fallos.
-
-No se ejecutaron Keycloak real, backend v2, Docker, PostgreSQL/RLS o MinIO. No se enviaron datos del CRM a servicios de IA; los únicos datos de prueba son ficticios.
+Pendiente: la prueba E2E del frontend contra el stack real completa (login real, cambio de
+organización, crear inmueble, subir foto como gerente, 403/404, logout), que requiere Docker
+con Keycloak, backend v2, PostgreSQL/RLS y MinIO. No se enviaron datos del CRM a servicios de
+IA; los únicos datos de prueba son ficticios.
