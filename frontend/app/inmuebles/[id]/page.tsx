@@ -3,16 +3,25 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
-import { formatMoney, type Inmueble, type MediaAsset } from "../../types";
+import { formatMoney, type Inmueble, type Marca, type MediaAsset } from "../../types";
 import { ApiError, canEditInmueble, validatePhoto } from "../../lib/api";
 import { useCrm } from "../../components/crm-provider";
 import { ErrorScreen } from "../../components/error-screen";
+import { BorradoresContenido } from "../../components/borradores-contenido";
+import { FichaExportacion } from "../../components/ficha-exportacion";
+import { MesaIcon } from "../../components/mesa-icon";
 
 export default function InmuebleDetail() {
   const { id } = useParams<{ id: string }>();
+  return <InmuebleFicha key={id} id={id} />;
+}
+
+function InmuebleFicha({ id }: { id: string }) {
   const { api, organizacion, reportError } = useCrm();
   const canUpload = canEditInmueble(organizacion.rol);
   const [item, setItem] = useState<Inmueble | null>(null);
+  const [marca, setMarca] = useState<Marca | null>(null);
+  const [errorMarca, setErrorMarca] = useState(false);
   const [media, setMedia] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -25,6 +34,19 @@ export default function InmuebleDetail() {
   const renewingMedia = useRef(false);
   const mediaRetries = useRef(0);
   const retryTimer = useRef<number | undefined>(undefined);
+
+  async function loadMarca(signal: AbortSignal) {
+    setErrorMarca(false);
+    try {
+      const brand = await api.getMarca(organizacion.id, signal);
+      if (!signal.aborted) setMarca(brand);
+    } catch (cause) {
+      if (!signal.aborted) {
+        setErrorMarca(true);
+        reportError(cause);
+      }
+    }
+  }
 
   async function load(signal: AbortSignal) {
     const version = ++readVersion.current;
@@ -72,6 +94,7 @@ export default function InmuebleDetail() {
     const controller = new AbortController();
     request.current = controller;
     void load(controller.signal);
+    void loadMarca(controller.signal);
     // Renovar antes de los 900 s; también al volver de una pestaña suspendida.
     const refresh = () => { void refreshMedia(controller.signal); };
     const timer = window.setInterval(refresh, 14 * 60 * 1000);
@@ -102,9 +125,8 @@ export default function InmuebleDetail() {
   if (loading) return <p role="status">Cargando ficha…</p>;
   if (error || !item) return <ErrorScreen error={error || new ApiError(404)} retry={() => request.current && void load(request.current.signal)} />;
   return <>
-    <Link href="/" className="back">← Volver a la cartera</Link>
-    <div className="eyebrow">FICHA DEMO · {organizacion.nombre_comercial}</div>
-    <div className="heading-row"><div><h1>{item.titulo}</h1><p className="subtitle">{item.zona} · {item.tipo} · {item.operacion}</p></div><span className="status">{item.estado}</span></div>
+    <Link href="/" className="back mesa-link"><MesaIcon name="back" /> Volver a la cartera</Link>
+    <div className="heading-row"><div><h1>{item.titulo}</h1><p className="subtitle">{item.zona} · {item.tipo} · {item.operacion}</p></div><span className="status" data-estado={item.estado}>{item.estado}</span></div>
     <section className="detail-grid">
       <div className="panel"><h2>Características</h2><div className="detail-price">{formatMoney(item.precio, item.moneda)}</div>
         <dl className="spec-list"><div><dt>Operación</dt><dd>{item.operacion}</dd></div>
@@ -130,5 +152,13 @@ export default function InmuebleDetail() {
         <button className="button" type="button" disabled={uploading} onClick={() => request.current && void refreshMedia(request.current.signal)}>Actualizar enlaces de fotos</button>
       </div>
     </section>
+    <BorradoresContenido inmuebleId={item.id} />
+    {marca && <FichaExportacion inmueble={item} marca={marca} media={media} signal={request.current?.signal} />}
+    {errorMarca && <section className="panel"><h2>Descargar ficha comercial</h2>
+      <p role="alert">No se pudo cargar la marca de la inmobiliaria.</p>
+      <button className="button" type="button" onClick={() => request.current && void loadMarca(request.current.signal)}>
+        Reintentar marca
+      </button>
+    </section>}
   </>;
 }

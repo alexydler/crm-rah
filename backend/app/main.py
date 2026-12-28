@@ -25,6 +25,11 @@ def create_app(cfg: Settings = settings) -> FastAPI:
 
     app.include_router(api_v2.router)
 
+    if cfg.enable_onboarding_demo:
+        from . import onboarding
+
+        app.include_router(onboarding.router)
+
     if cfg.enable_v1_demo:
         if cfg.v1_demo_organizacion_id is None:
             raise RuntimeError('ENABLE_V1_DEMO=true requiere V1_DEMO_ORGANIZACION_ID (organización DEMO)')

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { allowedV2Path, USE_MOCKS } from "../../../lib/api";
+import { allowedV2Path, USE_MOCKS, UUID } from "../../../lib/api";
+import { allowedOnboardingPath, ENABLE_ONBOARDING_DEMO } from "../../../lib/onboarding";
+import { ESTADOS_BORRADOR } from "../../../types";
 import { deleteSession, getSession, sameOrigin, SESSION_COOKIE } from "../../../lib/server/session";
 
 export const runtime = "nodejs";
@@ -7,7 +9,8 @@ const jsonError = (status: number) => NextResponse.json({ detail: "No se pudo co
 
 async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  if (!allowedV2Path(path, request.method)) return jsonError(404);
+  if (!allowedV2Path(path, request.method)
+    && !(ENABLE_ONBOARDING_DEMO && !USE_MOCKS && allowedOnboardingPath(path, request.method))) return jsonError(404);
   // El mock vive solo en el cliente. Nunca autentica solicitudes contra FastAPI.
   if (USE_MOCKS) return jsonError(503);
   const sessionId = request.cookies.get(SESSION_COOKIE)?.value;
@@ -19,8 +22,18 @@ async function proxy(request: NextRequest) {
     if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.pathname !== "/" || base.search || base.hash) return jsonError(503);
     if (base.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]", "backend"].includes(base.hostname)) return jsonError(503);
     const target = new URL(path, base);
-    for (const [key, value] of request.nextUrl.searchParams) {
-      if (!["tipo", "estado"].includes(key) || !path.endsWith("/inmuebles") || request.method !== "GET") return jsonError(422);
+    const filters = request.nextUrl.searchParams;
+    const draftCollection = request.method === "GET" && path.endsWith("/borradores-contenido");
+    const propertyCollection = request.method === "GET" && path.endsWith("/inmuebles");
+    if (draftCollection) {
+      const properties = filters.getAll("inmueble_id");
+      const states = filters.getAll("estado");
+      if (properties.length !== 1 || !UUID.test(properties[0])
+        || states.length > 1 || states.some(value => !ESTADOS_BORRADOR.some(state => state === value))) return jsonError(422);
+    }
+    for (const [key, value] of filters) {
+      if (!(propertyCollection && ["tipo", "estado"].includes(key))
+        && !(draftCollection && ["inmueble_id", "estado"].includes(key))) return jsonError(422);
       target.searchParams.set(key, value);
     }
     const headers: Record<string, string> = { Accept: "application/json", Authorization: `Bearer ${session.accessToken}` };

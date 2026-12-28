@@ -1,11 +1,11 @@
 """Infraestructura de pruebas de aislamiento multiorganización.
 
-- PostgreSQL REAL: si existe ``TEST_PG_ADMIN_URL`` se usa esa instancia (debe ser desechable);
+- PostgreSQL REAL: si existe ``TEST_PG_ADMIN_URL`` se usa esa instancia (desechable, BD ``rah_test``);
   si no, se crea un cluster temporal con ``initdb``/``pg_ctl`` (``PG_BIN`` o
   ``/Library/PostgreSQL/16/bin``, ``/usr/lib/postgresql/16/bin``). Sin PostgreSQL disponible,
   las pruebas de integración se OMITEN (skip) indicándolo; nunca se simulan con SQLite.
-- Esquema por defecto: ``Base.metadata.create_all`` + ``sql/rls_espejo_0001.sql`` y
-  ``sql/rls_espejo_0002.sql`` (copias de las políticas de las migraciones del DBA).
+- Esquema por defecto: ``Base.metadata.create_all`` + ``sql/rls_espejo_*.sql``
+  (copias de las políticas de las migraciones del DBA).
   Para probar contra los SQL REALES del DBA: ``TEST_SCHEMA_SQL=ruta1:ruta2:...`` (se ejecutan en
   orden como superusuario en lugar de lo anterior; p. ej. db/init.sql + la migración).
 - La app se conecta con un rol sin SUPERUSER ni BYPASSRLS y que no es dueño de las tablas.
@@ -62,7 +62,10 @@ def _free_port() -> int:
 @pytest.fixture(scope='session')
 def pg_admin_url():
     if os.environ.get('TEST_PG_ADMIN_URL'):
-        yield os.environ['TEST_PG_ADMIN_URL']
+        url = os.environ['TEST_PG_ADMIN_URL']
+        if make_url(url).database != 'rah_test':
+            pytest.fail('TEST_PG_ADMIN_URL debe apuntar a rah_test en un PostgreSQL desechable', pytrace=False)
+        yield url
         return
     pg_bin = _pg_bin()
     if pg_bin is None:
@@ -109,7 +112,7 @@ def admin_engine(pg_admin_url):
         with eng.begin() as conn:
             Base.metadata.create_all(conn)
             for f in ('rls_espejo_0001.sql', 'rls_espejo_0002.sql', 'rls_espejo_0003.sql',
-                      'rls_espejo_0004.sql', 'rls_espejo_0005.sql', 'rls_espejo_0006.sql'):
+                      'rls_espejo_0004.sql', 'rls_espejo_0005.sql', 'rls_espejo_0006.sql', 'rls_espejo_0007.sql'):
                 conn.exec_driver_sql((SQL_DIR / f).read_text())
     with eng.begin() as conn:
         conn.exec_driver_sql(f"""
@@ -122,6 +125,7 @@ def admin_engine(pg_admin_url):
               PASSWORD '{APP_PASSWORD}';
             GRANT USAGE ON SCHEMA public TO {APP_ROLE};
             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {APP_ROLE};
+            REVOKE UPDATE, DELETE ON borrador_revisiones FROM {APP_ROLE};
         """)
     yield eng
     eng.dispose()
@@ -130,8 +134,8 @@ def admin_engine(pg_admin_url):
 @pytest.fixture(scope='session')
 def app_engine(admin_engine, pg_admin_url):
     url = make_url(pg_admin_url).set(username=APP_ROLE, password=APP_PASSWORD)
-    # pool de UNA conexión: fuerza que requests consecutivos de A y B reutilicen la misma.
-    eng = create_engine(url, pool_size=1, max_overflow=0, pool_pre_ping=True)
+    # Se conserva una sola conexión; se admite otra para probar concurrencia real.
+    eng = create_engine(url, pool_size=1, max_overflow=1, pool_pre_ping=True)
     yield eng
     eng.dispose()
 

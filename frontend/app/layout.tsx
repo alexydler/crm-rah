@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./mesa.css";
 import { CrmProvider } from "./components/crm-provider";
 
 export const metadata: Metadata = {
-  title: "CRM RAH VZLA | Desarrollo local",
-  description: "Panel inmobiliario de prueba — datos ficticios",
+  title: "Mi mesa inmobiliaria | CRM RAH VZLA",
+  description: "Herramienta de trabajo inmobiliario. Entorno local con datos ficticios.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

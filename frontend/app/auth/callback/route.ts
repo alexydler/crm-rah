@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as oidc from "openid-client";
 import { USE_MOCKS } from "../../lib/api";
+import { ENABLE_ONBOARDING_DEMO } from "../../lib/onboarding";
 import { callbackUrl, getOidcConfiguration } from "../../lib/server/oidc";
 import { appOrigin, consumeTransaction, cookieOptions, createSession, deleteSession, LOGIN_COOKIE, SESSION_COOKIE } from "../../lib/server/session";
 
@@ -19,7 +20,8 @@ export async function GET(request: NextRequest) {
     if (!tokens.claims() || !tokens.access_token || !tokens.expires_in || tokens.expires_in <= 0) throw new Error("Respuesta OIDC incompleta");
     const ttl = Math.min(tokens.expires_in, 3600);
     deleteSession(request.cookies.get(SESSION_COOKIE)?.value);
-    response = NextResponse.redirect(new URL("/", appOrigin()));
+    const destino = ENABLE_ONBOARDING_DEMO && transaction.volverAIncorporacion ? "/incorporacion" : "/";
+    response = NextResponse.redirect(new URL(destino, appOrigin()));
     response.cookies.set(SESSION_COOKIE, createSession(tokens.access_token, ttl), cookieOptions(ttl));
   } catch {
     response = NextResponse.redirect(new URL("/login?error=autenticacion", appOrigin()));

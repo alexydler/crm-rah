@@ -75,7 +75,6 @@ export default function MarcaPage() {
 
   return (
     <>
-      <div className="eyebrow">IDENTIDAD DE LA AGENCIA</div>
       <div className="heading-row">
         <div>
           <h1>Marca de {organizacion.nombre_comercial}</h1>

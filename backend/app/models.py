@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
-    DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, SmallInteger, String, Text,
+    CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, SmallInteger, String, Text,
     UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
@@ -183,22 +183,16 @@ class InmuebleMedia(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# Valores del CHECK de la migración 0006. En esta fase solo existe el estado inicial:
-# nada se aprueba, programa ni publica desde el MCP ni desde la API.
-ESTADO_BORRADOR = ('pendiente_aprobacion',)
-CANAL_BORRADOR = ('instagram',)
-FORMATO_BORRADOR = ('reel', 'carrusel', 'historia', 'post')
-
-
 class BorradorContenido(Base):
-    """Borrador de contenido de marketing ligado a un inmueble (migración 0006).
-
-    Nace siempre en ``pendiente_aprobacion``; la aprobación humana y cualquier
-    publicación quedan fuera de esta fase (contrato: exportación manual).
-    """
+    """Borrador ligado a un inmueble, con aprobación interna sin efectos de publicación."""
 
     __tablename__ = 'borradores_contenido'
     __table_args__ = (
+        CheckConstraint("canal IN ('instagram')", name='borradores_contenido_canal_check'),
+        CheckConstraint("formato IN ('reel', 'carrusel', 'historia', 'post')", name='borradores_contenido_formato_check'),
+        CheckConstraint("estado IN ('pendiente_aprobacion', 'requiere_cambios', 'aprobado')",
+                        name='borradores_contenido_estado_check'),
+        CheckConstraint('version >= 1', name='borradores_contenido_version_check'),
         UniqueConstraint('organizacion_id', 'id', name='uq_borradores_org_id'),
         ForeignKeyConstraint(
             ['organizacion_id', 'inmueble_id'], ['inmuebles.organizacion_id', 'inmuebles.id'],
@@ -226,5 +220,38 @@ class BorradorContenido(Base):
     estado: Mapped[str] = mapped_column(
         String(30), default='pendiente_aprobacion', server_default=text("'pendiente_aprobacion'")
     )
+    version: Mapped[int] = mapped_column(Integer, server_default=text('1'))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BorradorRevision(Base):
+    __tablename__ = 'borrador_revisiones'
+    __table_args__ = (
+        UniqueConstraint('organizacion_id', 'borrador_id', 'version', name='uq_borrador_revisiones_org_borrador_version'),
+        CheckConstraint("accion IN ('aprobar', 'requerir_cambios', 'reenviar')",
+                        name='borrador_revisiones_accion_check'),
+        CheckConstraint(
+            "(comentario IS NULL OR char_length(comentario) <= 2000) AND ("
+            "accion <> 'requerir_cambios' OR (comentario IS NOT NULL AND comentario ~ '[^[:space:]]'))",
+            name='borrador_revisiones_comentario_check',
+        ),
+        CheckConstraint('version >= 2', name='borrador_revisiones_version_check'),
+        ForeignKeyConstraint(
+            ['organizacion_id', 'borrador_id'], ['borradores_contenido.organizacion_id', 'borradores_contenido.id'],
+            ondelete='CASCADE', name='fk_borrador_revisiones_borrador_org',
+        ),
+        ForeignKeyConstraint(
+            ['organizacion_id', 'creado_por_membresia_id'], ['membresias.organizacion_id', 'membresias.id'],
+            name='fk_borrador_revisiones_creado_por_org',
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organizacion_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    borrador_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    creado_por_membresia_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    accion: Mapped[str] = mapped_column(String(24))
+    comentario: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

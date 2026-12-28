@@ -200,3 +200,73 @@ test("marca real: rechaza respuesta de otra organización o colores inválidos",
   const invalida = createRealApi((async () => Response.json({ ...base, color_primario: "azul" })) as typeof fetch);
   await assert.rejects(invalida.getMarca(CARACAS), rejectsStatus(502));
 });
+
+test("borradores mock: roles, aislamiento, edición con versión y decisiones con historial", async () => {
+  const api = createMockApi();
+  const [caracas] = await api.getInmuebles(CARACAS);
+  const [valencia] = await api.getInmuebles(VALENCIA);
+  const [pending] = await api.getBorradores(CARACAS, { inmueble_id: caracas.id, estado: "pendiente_aprobacion" });
+  const [returned] = await api.getBorradores(VALENCIA, { inmueble_id: valencia.id });
+  assert.deepEqual(pending.permisos, { editar: false, revisar: true, reenviar: false });
+  assert.deepEqual(returned.permisos, { editar: true, revisar: false, reenviar: true });
+  const another = await api.createInmueble(CARACAS, { ...input, codigo_referencia: "OTRO-INMUEBLE" });
+  assert.deepEqual(await api.getBorradores(CARACAS, { inmueble_id: another.id }), []);
+  await assert.rejects(api.getBorradores(VALENCIA, { inmueble_id: caracas.id }), rejectsStatus(404));
+  await assert.rejects(api.getRevisiones(VALENCIA, pending.id), rejectsStatus(404));
+  await assert.rejects(api.createRevision(CARACAS, pending.id, { version: pending.version, accion: "requerir_cambios", comentario: "  " }), rejectsStatus(422));
+  await assert.rejects(api.updateBorrador(VALENCIA, returned.id, { version: returned.version - 1, titulo: "DEMO previo" }), rejectsStatus(409));
+  const edited = await api.updateBorrador(VALENCIA, returned.id, { version: returned.version, titulo: "DEMO editado", hashtags: ["DEMO", "#DEMO"] });
+  assert.equal(edited.version, returned.version + 1);
+  assert.deepEqual(edited.hashtags, ["#DEMO"]);
+  await assert.rejects(api.createRevision(VALENCIA, edited.id, { version: edited.version, accion: "aprobar" }), rejectsStatus(403));
+  const resent = await api.createRevision(VALENCIA, edited.id, { version: edited.version, accion: "reenviar" });
+  assert.equal(resent.estado, "pendiente_aprobacion");
+  assert.equal(resent.permisos.reenviar, false);
+  assert.deepEqual((await api.getRevisiones(VALENCIA, edited.id)).map(event => event.accion), ["reenviar", "requerir_cambios"]);
+  const approved = await api.createRevision(CARACAS, pending.id, { version: pending.version, accion: "aprobar" });
+  assert.equal(approved.estado, "aprobado");
+  assert.deepEqual(approved.permisos, { editar: false, revisar: false, reenviar: false });
+  assert.equal((await api.getRevisiones(CARACAS, pending.id))[0].accion, "aprobar");
+});
+
+test("cliente real de borradores: contrato same-origin, filtros, escrituras y respuestas fuera de alcance", async () => {
+  const mock = createMockApi();
+  const [property] = await mock.getInmuebles(VALENCIA);
+  const [draft] = await mock.getBorradores(VALENCIA, { inmueble_id: property.id });
+  const revisions = await mock.getRevisiones(VALENCIA, draft.id);
+  const collection = `/api/v2/organizaciones/${VALENCIA}/borradores-contenido`;
+  const path = `${collection}/${draft.id}`;
+  const calls: { path: string; init?: RequestInit }[] = [];
+  let payload: unknown = draft;
+  const api = createRealApi((async (url, init) => {
+    calls.push({ path: String(url), init });
+    return Response.json(payload);
+  }) as typeof fetch);
+  const signal = new AbortController().signal;
+  payload = [draft];
+  assert.deepEqual(await api.getBorradores(VALENCIA, { inmueble_id: property.id, estado: "requiere_cambios" }, signal), [draft]);
+  payload = draft;
+  await api.getBorrador(VALENCIA, draft.id);
+  await api.updateBorrador(VALENCIA, draft.id, { version: draft.version, titulo: "DEMO actualizado" });
+  payload = revisions;
+  await api.getRevisiones(VALENCIA, draft.id);
+  payload = draft;
+  await api.createRevision(VALENCIA, draft.id, { version: draft.version, accion: "reenviar", comentario: null });
+  assert.deepEqual(calls.map(call => [call.init?.method || "GET", call.path]), [
+    ["GET", `${collection}?inmueble_id=${property.id}&estado=requiere_cambios`],
+    ["GET", path], ["PATCH", path], ["GET", `${path}/revisiones`], ["POST", `${path}/revisiones`],
+  ]);
+  assert.ok(calls.every(call => call.init?.credentials === "same-origin" && call.init?.cache === "no-store"));
+  assert.equal(calls[0].init?.signal, signal);
+  assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { version: draft.version, titulo: "DEMO actualizado" });
+  assert.deepEqual(JSON.parse(String(calls[4].init?.body)), { version: draft.version, accion: "reenviar", comentario: null });
+  await assert.rejects(api.updateBorrador(VALENCIA, draft.id, { version: draft.version, ...{ estado: "aprobado" } }), rejectsStatus(422));
+  assert.equal(calls.length, 5);
+  await assert.rejects(api.getBorrador(CARACAS, draft.id), rejectsStatus(404));
+  payload = [{ ...draft, inmueble_id: CARACAS }];
+  await assert.rejects(api.getBorradores(VALENCIA, { inmueble_id: property.id }), rejectsStatus(404));
+  payload = { ...draft, permisos: { editar: "si" } };
+  await assert.rejects(api.getBorrador(VALENCIA, draft.id), rejectsStatus(502));
+  payload = [{ ...revisions[0], borrador_id: draft.inmueble_id }];
+  await assert.rejects(api.getRevisiones(VALENCIA, draft.id), rejectsStatus(404));
+});

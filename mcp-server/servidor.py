@@ -16,7 +16,8 @@ Variables de entorno:
 """
 import os
 from collections import Counter
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -24,6 +25,13 @@ from mcp.server.fastmcp import FastMCP
 
 class ErrorApi(RuntimeError):
     """Error de la API v2 sin filtrar el token ni detalles internos."""
+
+
+def _uuid_canonico(valor: str, campo: str) -> str:
+    try:
+        return str(UUID(valor))
+    except (AttributeError, TypeError, ValueError):
+        raise ErrorApi(f'{campo} debe ser un UUID válido') from None
 
 
 class CrmRahApi:
@@ -43,10 +51,10 @@ class CrmRahApi:
         )
 
     def _org(self, organizacion_id: str | None) -> str:
-        org = organizacion_id or self.organizacion_id
-        if not org:
+        org = self.organizacion_id if organizacion_id is None else organizacion_id
+        if org is None:
             raise ErrorApi('Falta organizacion_id: pásalo en la herramienta o define CRM_RAH_ORGANIZACION_ID')
-        return org
+        return _uuid_canonico(org, 'organizacion_id')
 
     def _request(self, metodo: str, ruta: str, **kwargs: Any) -> Any:
         if not self.token:
@@ -85,8 +93,10 @@ class CrmRahApi:
 
     def ver_inmueble(self, inmueble_id: str, organizacion_id: str | None = None) -> Any:
         org = self._org(organizacion_id)
-        inmueble = self._request('GET', f'/api/v2/organizaciones/{org}/inmuebles/{inmueble_id}')
-        fotos = self._request('GET', f'/api/v2/organizaciones/{org}/inmuebles/{inmueble_id}/media')
+        inmueble_id = _uuid_canonico(inmueble_id, 'inmueble_id')
+        ruta = f'/api/v2/organizaciones/{org}/inmuebles/{inmueble_id}'
+        inmueble = self._request('GET', ruta)
+        fotos = self._request('GET', f'{ruta}/media')
         return {'inmueble': inmueble, 'fotos': fotos}
 
     def ver_marca(self, organizacion_id: str | None = None) -> Any:
@@ -113,16 +123,40 @@ class CrmRahApi:
                   'hashtags': hashtags or []})
 
     def listar_borradores_contenido(self, inmueble_id: str | None = None,
-                                    organizacion_id: str | None = None) -> Any:
-        params = {'inmueble_id': inmueble_id} if inmueble_id else {}
+                                    organizacion_id: str | None = None, estado: str | None = None) -> Any:
+        params = {k: v for k, v in (('inmueble_id', inmueble_id), ('estado', estado)) if v}
         return self._request(
             'GET', f'/api/v2/organizaciones/{self._org(organizacion_id)}/borradores-contenido',
             params=params)
 
     def ver_borrador_contenido(self, borrador_id: str, organizacion_id: str | None = None) -> Any:
+        return self._request('GET', self._ruta_borrador(borrador_id, organizacion_id))
+
+    def _ruta_borrador(self, borrador_id: str, organizacion_id: str | None) -> str:
+        org = self._org(organizacion_id)
+        borrador = _uuid_canonico(borrador_id, 'borrador_id')
+        return f'/api/v2/organizaciones/{org}/borradores-contenido/{borrador}'
+
+    def editar_borrador_contenido(
+        self, borrador_id: str, version: int, *, titulo: str | None = None, caption: str | None = None,
+        guion: str | None = None, hashtags: list[str] | None = None, formato: str | None = None,
+        organizacion_id: str | None = None,
+    ) -> Any:
+        campos = {'titulo': titulo, 'caption': caption, 'guion': guion, 'hashtags': hashtags, 'formato': formato}
+        cambios = {campo: valor for campo, valor in campos.items() if valor is not None}
+        return self._request('PATCH', self._ruta_borrador(borrador_id, organizacion_id),
+                             json={'version': version, **cambios})
+
+    def reenviar_borrador_contenido(
+        self, borrador_id: str, version: int, comentario: str | None = None, organizacion_id: str | None = None,
+    ) -> Any:
         return self._request(
-            'GET',
-            f'/api/v2/organizaciones/{self._org(organizacion_id)}/borradores-contenido/{borrador_id}')
+            'POST', f'{self._ruta_borrador(borrador_id, organizacion_id)}/revisiones',
+            json={'version': version, 'accion': 'reenviar', 'comentario': comentario},
+        )
+
+    def listar_revisiones_borrador(self, borrador_id: str, organizacion_id: str | None = None) -> Any:
+        return self._request('GET', f'{self._ruta_borrador(borrador_id, organizacion_id)}/revisiones')
 
 
 def crear_servidor(api: CrmRahApi | None = None) -> FastMCP:
@@ -164,15 +198,41 @@ def crear_servidor(api: CrmRahApi | None = None) -> FastMCP:
             inmueble_id, titulo, caption, guion, hashtags, formato, organizacion_id)
 
     @mcp.tool()
-    def listar_borradores_contenido(inmueble_id: str | None = None,
-                                    organizacion_id: str | None = None) -> Any:
-        """Lista los borradores de contenido, opcionalmente de un solo inmueble."""
-        return api.listar_borradores_contenido(inmueble_id, organizacion_id)
+    def listar_borradores_contenido(
+        inmueble_id: str | None = None, organizacion_id: str | None = None,
+        estado: Literal['pendiente_aprobacion', 'requiere_cambios', 'aprobado'] | None = None,
+    ) -> Any:
+        """Lista los borradores de contenido, con filtros opcionales por inmueble y estado."""
+        return api.listar_borradores_contenido(inmueble_id, organizacion_id, estado)
 
     @mcp.tool()
     def ver_borrador_contenido(borrador_id: str, organizacion_id: str | None = None) -> Any:
         """Detalle de un borrador de contenido."""
         return api.ver_borrador_contenido(borrador_id, organizacion_id)
+
+    @mcp.tool()
+    def editar_borrador_contenido(
+        borrador_id: str, version: int, titulo: str | None = None, caption: str | None = None,
+        guion: str | None = None, hashtags: list[str] | None = None,
+        formato: Literal['reel', 'carrusel', 'historia', 'post'] | None = None, organizacion_id: str | None = None,
+    ) -> Any:
+        """Edita al menos un campo de un borrador no aprobado. Usa la versión devuelta por la API."""
+        return api.editar_borrador_contenido(
+            borrador_id, version, titulo=titulo, caption=caption, guion=guion, hashtags=hashtags, formato=formato,
+            organizacion_id=organizacion_id,
+        )
+
+    @mcp.tool()
+    def reenviar_borrador_contenido(
+        borrador_id: str, version: int, comentario: str | None = None, organizacion_id: str | None = None,
+    ) -> Any:
+        """Reenvía a revisión un borrador en requiere_cambios. Usa la versión devuelta por la API."""
+        return api.reenviar_borrador_contenido(borrador_id, version, comentario, organizacion_id)
+
+    @mcp.tool()
+    def listar_revisiones_borrador(borrador_id: str, organizacion_id: str | None = None) -> Any:
+        """Lista las últimas decisiones y reenvíos del borrador, desde la versión más reciente."""
+        return api.listar_revisiones_borrador(borrador_id, organizacion_id)
 
     return mcp
 

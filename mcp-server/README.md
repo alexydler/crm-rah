@@ -1,8 +1,8 @@
 # Servidor MCP de crm-rah — lectura y borradores
 
 Servidor MCP local (stdio) para que un cliente MCP —por ejemplo Muse— trabaje
-sobre el CRM vivo sin tocar la base de datos: **lee** inmuebles, fotos y marca, y
-**crea borradores** de contenido. Nada más.
+sobre el CRM vivo sin tocar la base de datos: lee inmuebles, fotos y marca,
+y permite crear, editar y reenviar borradores de contenido para revisión interna.
 
 ## Alcance y límites
 
@@ -16,27 +16,31 @@ Herramientas:
 | `ver_marca` | Marca de la organización (nombre público, colores, WhatsApp, pie) |
 | `resumen_cartera` | Inmuebles por membresía asignada (la API aún no expone lista de asesores) |
 | `crear_borrador_contenido` | Crea un borrador (`caption`, `guion`, `hashtags`, `formato`) ligado a un inmueble |
-| `listar_borradores_contenido` | Lista borradores, opcionalmente de un inmueble |
+| `listar_borradores_contenido` | Lista borradores con filtros opcionales de inmueble y estado |
 | `ver_borrador_contenido` | Detalle de un borrador |
+| `editar_borrador_contenido` | Actualiza los campos enviados en un borrador editable, con su versión vigente |
+| `reenviar_borrador_contenido` | Solicita otra revisión de un borrador en `requiere_cambios`, con su versión vigente |
+| `listar_revisiones_borrador` | Lista decisiones y reenvíos desde la versión más reciente |
 
 Límites de esta fase, por diseño:
 
-- **No aprueba, no programa, no publica y no responde mensajes.** Todo borrador nace
-  en `pendiente_aprobacion`; la aprobación es humana y fuera del MCP. Publicar en
+- **No aprueba, no devuelve para cambios, no programa, no publica y no responde mensajes.**
+  Todo borrador nace en `pendiente_aprobacion`; las decisiones de revisión son humanas y fuera del MCP. Publicar en
   Instagram sigue siendo exportación manual hasta que el integrador apruebe el cambio
   de contrato.
 - Habla **solo con la API v2** del backend por HTTP, con el token OIDC del usuario.
   La autorización es la de siempre: membresía activa verificada en BD en cada request,
   permisos por rol y RLS por organización. No expone PostgreSQL ni MinIO a un modelo
   y no lleva credenciales en código.
-- Crear borradores exige rol propietario, gerente, marketing o asesor (el asesor solo
-  sobre inmuebles de su cartera). El rol `consulta` solo lee.
-- Cada creación de borrador queda en la auditoría persistente (`borrador.crear`).
+- Crear, editar y reenviar borradores exige rol propietario, gerente, marketing o asesor
+  (el asesor solo sobre inmuebles de su cartera). El rol `consulta` solo lee.
+- Las mutaciones quedan en la auditoría persistente. Si editar o reenviar devuelve `409`,
+  consulta el borrador para ver su estado y versión actuales.
 
 ## Cómo levantarlo (Mac, stack local)
 
 Requisitos: el stack local arriba con `scripts/dev-up.sh` (backend en el puerto
-18000 con los overrides de siempre; aplica la migración `0006`) y un token OIDC
+18000 con los overrides de siempre; esquema actualizado hasta la migración `0007`) y un token OIDC
 válido del usuario en Keycloak local. El token caduca: si la API responde 401, hay
 que obtener uno nuevo.
 

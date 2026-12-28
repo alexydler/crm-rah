@@ -1,4 +1,8 @@
-import type { Estado, Inmueble, Marca, MediaAsset, Tipo } from "../types";
+import {
+  ACCIONES_REVISION, ESTADOS_BORRADOR, FORMATOS_BORRADOR,
+  type AccionRevision, type BorradorContenido, type Estado, type EstadoBorrador, type Inmueble,
+  type Marca, type MediaAsset, type RevisionBorrador, type Tipo,
+} from "../types";
 
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,6 +18,9 @@ export type MarcaUpdate = Partial<Omit<Marca, "organizacion_id">>;
 export type InmuebleCreate = Omit<Inmueble, "id" | "organizacion_id">;
 export type InmuebleUpdate = Partial<InmuebleCreate>;
 export interface Filtros { tipo?: Tipo; estado?: Estado }
+export interface FiltrosBorrador { inmueble_id: string; estado?: EstadoBorrador }
+export type BorradorUpdate = { version: number } & Partial<Pick<BorradorContenido, "titulo" | "caption" | "guion" | "hashtags" | "formato">>;
+export interface RevisionCreate { version: number; accion: AccionRevision; comentario?: string | null }
 export interface ApiClient {
   getMe(signal?: AbortSignal): Promise<UsuarioActual>;
   getOrganizaciones(signal?: AbortSignal): Promise<Organizacion[]>;
@@ -26,6 +33,11 @@ export interface ApiClient {
   updateMarca(org: string, input: MarcaUpdate, signal?: AbortSignal): Promise<Marca>;
   getMedia(org: string, id: string, signal?: AbortSignal): Promise<MediaAsset[]>;
   uploadMedia(org: string, id: string, archivo: File, etiqueta?: string, signal?: AbortSignal): Promise<MediaAsset>;
+  getBorradores(org: string, filtros: FiltrosBorrador, signal?: AbortSignal): Promise<BorradorContenido[]>;
+  getBorrador(org: string, id: string, signal?: AbortSignal): Promise<BorradorContenido>;
+  updateBorrador(org: string, id: string, input: BorradorUpdate, signal?: AbortSignal): Promise<BorradorContenido>;
+  getRevisiones(org: string, id: string, signal?: AbortSignal): Promise<RevisionBorrador[]>;
+  createRevision(org: string, id: string, input: RevisionCreate, signal?: AbortSignal): Promise<BorradorContenido>;
   clearOrganization(org: string): void;
   dispose(): void;
 }
@@ -57,6 +69,37 @@ export function inmueblePath(org: string, id: string): string {
   if (!UUID.test(id)) throw new ApiError(404);
   return `${orgPath(org)}/inmuebles/${id}`;
 }
+function borradorPath(org: string, id: string): string {
+  if (!UUID.test(id)) throw new ApiError(404);
+  return `${orgPath(org)}/borradores-contenido/${id}`;
+}
+function borrador(item: BorradorContenido, org: string, scope: { id?: string; inmueble_id?: string; estado?: EstadoBorrador }): BorradorContenido {
+  if (item?.organizacion_id !== org || (scope.id && item.id !== scope.id)
+    || (scope.inmueble_id && item.inmueble_id !== scope.inmueble_id)) throw new ApiError(404);
+  if (![item.id, item.inmueble_id, item.creado_por_membresia_id].every(id => typeof id === "string" && UUID.test(id))
+    || item.canal !== "instagram" || !FORMATOS_BORRADOR.includes(item.formato)
+    || !ESTADOS_BORRADOR.includes(item.estado) || (scope.estado && item.estado !== scope.estado)
+    || !Number.isSafeInteger(item.version) || item.version < 1
+    || ![item.titulo, item.caption, item.guion].every(text => typeof text === "string")
+    || !Array.isArray(item.hashtags) || item.hashtags.some(tag => typeof tag !== "string")
+    || !item.permisos || ![item.permisos.editar, item.permisos.revisar, item.permisos.reenviar].every(flag => typeof flag === "boolean")) throw new ApiError(502);
+  return item;
+}
+function revision(item: RevisionBorrador, id: string): RevisionBorrador {
+  if (item?.borrador_id !== id) throw new ApiError(404);
+  if (![item.id, item.creado_por_membresia_id].every(value => typeof value === "string" && UUID.test(value))
+    || !ACCIONES_REVISION.includes(item.accion) || !Number.isSafeInteger(item.version) || item.version < 2
+    || (item.comentario !== null && typeof item.comentario !== "string")
+    || typeof item.creado_en !== "string" || !Number.isFinite(Date.parse(item.creado_en))) throw new ApiError(502);
+  return item;
+}
+export function borradorInput<T extends BorradorUpdate | RevisionCreate>(input: T, fields: readonly string[]): T {
+  if (!Number.isSafeInteger(input.version) || input.version < 1
+    || Object.keys(input).some(key => key !== "version" && !fields.includes(key))) throw new ApiError(422);
+  return input;
+}
+export const CAMPOS_BORRADOR = ["titulo", "caption", "guion", "hashtags", "formato"] as const;
+export const CAMPOS_REVISION = ["accion", "comentario"] as const;
 export function writeInput<T extends object>(input: T): T {
   if (["id", "organizacion_id", "creado_por"].some(key => key in input)) throw new ApiError(422);
   const nonNullable = ["titulo", "tipo", "operacion", "precio", "moneda", "zona", "extras", "descripcion", "estado"];
@@ -74,6 +117,12 @@ export function allowedV2Path(path: string, method: string): boolean {
   if (parts.slice(0, 4).join("/") !== "/api/v2/organizaciones" || !UUID.test(parts[4] || "")) return false;
   if (parts.length === 5) return method === "GET";
   if (parts.length === 6 && parts[5] === "marca") return ["GET", "PATCH"].includes(method);
+  if (parts[5] === "borradores-contenido") {
+    if (parts.length === 6) return method === "GET";
+    if (!UUID.test(parts[6] || "")) return false;
+    if (parts.length === 7) return ["GET", "PATCH"].includes(method);
+    return parts.length === 8 && parts[7] === "revisiones" && ["GET", "POST"].includes(method);
+  }
   if (parts[5] !== "inmuebles") return false;
   if (parts.length === 6) return ["GET", "POST"].includes(method);
   if (!UUID.test(parts[6] || "")) return false;
@@ -162,6 +211,24 @@ export function createRealApi(transport: typeof fetch = fetch): ApiClient {
       if (etiqueta) form.append("etiqueta_estancia", etiqueta);
       return asset(await request(`${inmueblePath(org, id)}/media`, signal, { method: "POST", body: form }), id);
     },
+    async getBorradores(org, filtros, signal) {
+      if (!UUID.test(filtros.inmueble_id)) throw new ApiError(404);
+      const query = new URLSearchParams({ inmueble_id: filtros.inmueble_id });
+      if (filtros.estado) query.set("estado", filtros.estado);
+      const items = await request<BorradorContenido[]>(`${orgPath(org)}/borradores-contenido?${query}`, signal);
+      if (!Array.isArray(items)) throw new ApiError(502);
+      return items.map(item => borrador(item, org, filtros));
+    },
+    getBorrador: async (org, id, signal) => borrador(await request(borradorPath(org, id), signal), org, { id }),
+    updateBorrador: async (org, id, input, signal) =>
+      borrador(await request(borradorPath(org, id), signal, body("PATCH", borradorInput(input, CAMPOS_BORRADOR))), org, { id }),
+    async getRevisiones(org, id, signal) {
+      const items = await request<RevisionBorrador[]>(`${borradorPath(org, id)}/revisiones`, signal);
+      if (!Array.isArray(items)) throw new ApiError(502);
+      return items.map(item => revision(item, id));
+    },
+    createRevision: async (org, id, input, signal) =>
+      borrador(await request(`${borradorPath(org, id)}/revisiones`, signal, body("POST", borradorInput(input, CAMPOS_REVISION))), org, { id }),
     clearOrganization() {},
     dispose() {},
   };

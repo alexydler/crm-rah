@@ -1,5 +1,7 @@
 "use client";
 
+import { MesaIcon } from "./components/mesa-icon";
+
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { formatMoney, Inmueble, Tipo } from "./types";
@@ -73,16 +75,15 @@ export default function Home() {
 
   return (
     <>
-      <div className="eyebrow">CENTRO DE OPERACIONES</div>
       <div className="heading-row">
-        <div><h1>Tu cartera inmobiliaria</h1><p className="subtitle">{organizacion.nombre_comercial} · USD / VES · Solo datos DEMO.</p></div>
-        {canCreate && <button className="button primary" type="button" onClick={() => setShowForm(v => !v)}>{showForm ? "Cerrar formulario" : "+ Nuevo inmueble"}</button>}
+        <div><h1>Tu cartera inmobiliaria</h1><p className="subtitle">{organizacion.nombre_comercial} · Solo datos DEMO.</p></div>
+        {canCreate && <button className="button primary" type="button" onClick={() => setShowForm(v => !v)}>{showForm ? "Cerrar formulario" : <><MesaIcon name="plus" /> <span>Nuevo inmueble</span></>}</button>}
       </div>
-      <section className="stats">
-        <div className="stat"><div className="stat-label">Inmuebles registrados</div><div className="stat-number">{loading ? "—" : items.length}</div></div>
-        <div className="stat"><div className="stat-label">Borradores</div><div className="stat-number">{loading ? "—" : items.filter(i => i.estado === "borrador").length}</div></div>
-        <div className="stat"><div className="stat-label">Registros DEMO</div><div className="stat-number">{loading ? "—" : demoCount}</div></div>
-      </section>
+      <ul className="mesa-resumen" aria-label="Resumen de cartera">
+        <li><strong>{loading ? "—" : items.length}</strong> Inmuebles registrados</li>
+        <li><strong>{loading ? "—" : items.filter(i => i.estado === "borrador").length}</strong> En borrador</li>
+        <li><strong>{loading ? "—" : demoCount}</strong> Registros DEMO</li>
+      </ul>
       {!!error && <div className="error" role="alert"><p>{error instanceof Error ? error.message : "No se pudo completar la solicitud."}</p>{!showForm && <button className="button" onClick={() => request.current && void load(request.current.signal)}>Reintentar</button>}</div>}
       {canCreate && showForm && <section className="panel form-panel">
         <h2>Nuevo inmueble</h2><p className="muted">Solo datos ficticios por ahora. Los campos no aplicables pueden quedar vacíos.</p>
@@ -104,13 +105,13 @@ export default function Home() {
           <div className="span-two actions"><button className="button primary" type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar inmueble"}</button></div>
         </form>
       </section>}
-      <section className="panel">
+      <section className="mesa-inventario">
         <div className="panel-top"><h2>Inmuebles</h2><label className="filter">Filtrar <select value={filter} onChange={e => setFilter(e.target.value)}><option value="todos">Todos</option><option value="apartamento">Apartamentos</option><option value="casa">Casas</option><option value="quinta">Quintas</option><option value="townhouse">Townhouses</option><option value="local">Locales</option><option value="oficina">Oficinas</option><option value="galpon">Galpones</option><option value="terreno">Terrenos</option></select></label></div>
         {loading ? <p className="muted">Cargando…</p> : filtered.length === 0 ? <p className="muted">No hay inmuebles para este filtro.</p> : (
           <div className="property-list">{filtered.map(item => <Link className="property" href={`/inmuebles/${item.id}`} key={item.id}>
-            <div className="property-picture">{item.tipo === "terreno" ? "◫" : "⌂"}</div>
+            <div className="property-picture"><MesaIcon name={item.tipo === "terreno" ? "image" : "home"} /></div>
             <div className="property-main"><div className="property-title">{item.titulo}</div><div className="muted small">{item.zona} · {item.tipo} · {item.operacion}</div></div>
-            <div className="property-right"><strong>{formatMoney(item.precio, item.moneda)}</strong><span className="status">{item.estado}</span></div>
+            <div className="property-right"><strong>{formatMoney(item.precio, item.moneda)}</strong><span className="status" data-estado={item.estado}>{item.estado}</span></div>
           </Link>)}</div>
         )}
       </section>

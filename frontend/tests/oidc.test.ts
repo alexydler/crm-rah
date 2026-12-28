@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
+import { NextRequest } from "next/server";
 import * as oidc from "openid-client";
 import { getOidcConfiguration } from "../app/lib/server/oidc";
+import { getSession, LOGIN_COOKIE, SESSION_COOKIE } from "../app/lib/server/session";
 
 test("OIDC local de prueba: PKCE S256, state, nonce y firma JWKS reales", async t => {
   const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -40,7 +42,7 @@ test("OIDC local de prueba: PKCE S256, state, nonce y firma JWKS reales", async 
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   issuer = `http://127.0.0.1:${address.port}/realms/demo`;
-  const environment = { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: "crm-test", OIDC_ALLOW_INSECURE_LOCALHOST: "true", APP_URL: "http://localhost:3000", OIDC_CLIENT_SECRET: undefined };
+  const environment = { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: "crm-test", OIDC_ALLOW_INSECURE_LOCALHOST: "true", APP_URL: "http://localhost:3000", OIDC_CLIENT_SECRET: undefined, NEXT_PUBLIC_USE_MOCKS: "false" };
   const previous = Object.fromEntries(Object.keys(environment).map(key => [key, process.env[key]]));
   for (const [key, value] of Object.entries(environment)) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -63,4 +65,40 @@ test("OIDC local de prueba: PKCE S256, state, nonce y firma JWKS reales", async 
   await assert.rejects(oidc.authorizationCodeGrant(config, url("valid"), { ...checks, expectedNonce: "nonce-ajeno" }));
   await assert.rejects(oidc.authorizationCodeGrant(config, url("valid"), { ...checks, pkceCodeVerifier: "verifier-ajeno" }));
   await assert.rejects(oidc.authorizationCodeGrant(config, url("bad-signature"), checks));
+
+  await t.test("login y callback conservan solo el destino de incorporación validado", async () => {
+    const { GET: login } = await import("../app/auth/login/route");
+    const { GET: callback } = await import("../app/auth/callback/route");
+    const activo = process.env.NEXT_PUBLIC_ENABLE_ONBOARDING_DEMO === "true";
+    const local = "http://localhost:3000";
+    for (const [query, ruta] of [
+      ["?destino=incorporacion", activo ? "/incorporacion" : "/"],
+      ["", "/"],
+      ["?destino=https%3A%2F%2Fajeno.invalid", "/"],
+      ["?destino=/incorporacion", "/"],
+      ["?destino=incorporacion&destino=incorporacion", "/"],
+    ]) {
+      const inicio = await login(new NextRequest(`${local}/auth/login${query}`));
+      assert.equal(inicio.status, 307);
+      const autorizacion = new URL(inicio.headers.get("location")!);
+      assert.equal(autorizacion.origin, new URL(issuer).origin);
+      assert.equal(autorizacion.searchParams.get("destino"), null);
+      assert.equal(autorizacion.searchParams.get("redirect_uri"), `${local}/auth/callback`);
+      challenge = autorizacion.searchParams.get("code_challenge")!;
+      nonce = autorizacion.searchParams.get("nonce")!;
+      const loginCookie = inicio.cookies.get(LOGIN_COOKIE);
+      assert.ok(loginCookie?.httpOnly);
+      const retorno = new URL(`${local}/auth/callback?code=valid&destino=https://ajeno.invalid`);
+      retorno.searchParams.set("state", autorizacion.searchParams.get("state")!);
+      const request = () => new NextRequest(retorno, { headers: { cookie: `${LOGIN_COOKIE}=${loginCookie.value}` } });
+      const respuesta = await callback(request());
+      assert.equal(respuesta.headers.get("location"), `${local}${ruta}`);
+      const sessionCookie = respuesta.cookies.get(SESSION_COOKIE);
+      assert.ok(sessionCookie?.httpOnly);
+      assert.equal(getSession(sessionCookie.value)?.accessToken, "DEMO-access-token-no-real");
+      const reuso = await callback(request());
+      assert.equal(reuso.headers.get("location"), `${local}/login?error=autenticacion`);
+      assert.equal(reuso.cookies.has(SESSION_COOKIE), false);
+    }
+  });
 });
