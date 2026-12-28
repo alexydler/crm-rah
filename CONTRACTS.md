@@ -5,8 +5,10 @@ arquitectura multiagencia y la API v2 de `docs/ARQUITECTURA_MULTIAGENCIA.md` y
 `docs/CONTRATO_API_V2_PROPUESTO.md` se implementaron en el Sprint 02 y están fusionadas en
 `main` (commit `8c0debb`): autenticación OIDC, membresía verificada en BD en cada request,
 permisos por rol y RLS por organización existen y están probados en local con datos ficticios
-(ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). Marca, auditoría persistente y asesor por cartera están implementados en la rama
-`cierre-sprint02` (migraciones `0003`–`0005`); siguen pendientes las invitaciones y el E2E del
+(ver `backend/e2e/EVIDENCIA_E2E_SPRINT02.md`). Marca, auditoría persistente y asesor por cartera (migraciones `0003`–`0005`) están
+fusionados en `main`. El MCP de lectura y borradores y los borradores de contenido
+(migración `0006`, nacen en `pendiente_aprobacion`, sin publicar) están en la rama
+`mcp-lectura-borradores`, pendiente de revisión del integrador; siguen pendientes las invitaciones y el E2E del
 frontend contra el stack real. No declarar el sistema listo
 para producción ni para datos reales. Antes de cambiar este archivo, revisar impacto con los
 tres agentes.

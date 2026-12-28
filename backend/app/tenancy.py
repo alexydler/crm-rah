@@ -26,6 +26,11 @@ EDITAR_INMUEBLE = frozenset({'propietario', 'gerente'})
 SUBIR_MEDIA = frozenset({'propietario', 'gerente'})
 GESTIONAR_MIEMBROS = frozenset({'propietario'})
 EDITAR_MARCA = frozenset({'propietario'})
+# Borradores de contenido (migración 0006): todos menos `consulta`. El asesor solo
+# crea borradores de inmuebles de su cartera (comprobado en api_v2). Nada se publica.
+CREAR_BORRADOR = frozenset({'propietario', 'gerente', 'asesor', 'marketing'})
+EDITAR_BORRADOR = frozenset({'propietario', 'gerente', 'asesor', 'marketing'})
+REVISAR_BORRADOR = frozenset({'propietario', 'gerente'})
 
 
 @dataclass(frozen=True)

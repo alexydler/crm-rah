@@ -17,15 +17,19 @@ from sqlalchemy.orm import Session
 from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .imagenes import leer_imagen_validada
-from .models import AuditoriaEvento, Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
+from .models import (
+    AuditoriaEvento, BorradorContenido, BorradorRevision, Inmueble, InmuebleMedia, MarcaOrganizacion,
+    Membresia, Organizacion,
+)
 from .schemas import (
-    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut,
-    OrganizacionOut, Tipo,
+    BorradorContenidoCreate, BorradorContenidoOut, BorradorContenidoPatch, BorradorPermisos, BorradorRevisionCreate,
+    BorradorRevisionOut, Estado, EstadoBorrador, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch,
+    MediaOut, MeOut, OrganizacionOut, Tipo,
 )
 from .storage import Storage, clave_original, get_storage
 from .tenancy import (
-    CREAR_INMUEBLE, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto,
-    membresias_activas, requiere,
+    CREAR_BORRADOR, CREAR_INMUEBLE, EDITAR_BORRADOR, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS,
+    LEER, REVISAR_BORRADOR, SUBIR_MEDIA, Contexto, membresias_activas, requiere,
 )
 
 router = APIRouter(prefix='/api/v2', tags=['v2'])
@@ -53,10 +57,12 @@ def _organizaciones_de(db: Session, usuario: Usuario) -> list[OrganizacionOut]:
             for m, o in membresias_activas(db, usuario.sub)]
 
 
-def _inmueble_de_org(db: Session, ctx: Contexto, inmueble_id: UUID) -> Inmueble:
-    inmueble = db.scalar(
-        select(Inmueble).where(Inmueble.organizacion_id == ctx.organizacion_id, Inmueble.id == inmueble_id)
-    )
+def _inmueble_de_org(db: Session, ctx: Contexto, inmueble_id: UUID, *, bloquear_cartera: bool = False) -> Inmueble:
+    stmt = select(Inmueble).where(Inmueble.organizacion_id == ctx.organizacion_id, Inmueble.id == inmueble_id)
+    if bloquear_cartera and ctx.rol == 'asesor':
+        # FOR SHARE impide reasignar el inmueble hasta que termine la mutación del borrador.
+        stmt = stmt.with_for_update(read=True)
+    inmueble = db.scalar(stmt)
     if inmueble is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Inmueble no encontrado')
     return inmueble
@@ -308,3 +314,163 @@ async def subir_media(
         raise
     db.refresh(media)
     return _media_out(ctx, media, storage)
+
+
+# ------------------------------------------------------------------ borradores de contenido
+
+BORRADORES = ORG + '/borradores-contenido'
+BORRADOR = BORRADORES + '/{borrador_id}'
+REVISIONES = BORRADOR + '/revisiones'
+ESTADOS_EDITABLES = {'pendiente_aprobacion', 'requiere_cambios'}
+TRANSICIONES_REVISION = {
+    'aprobar': ('pendiente_aprobacion', 'aprobado'),
+    'requerir_cambios': ('pendiente_aprobacion', 'requiere_cambios'),
+    'reenviar': ('requiere_cambios', 'pendiente_aprobacion'),
+}
+
+
+def _borrador_de_org(db: Session, ctx: Contexto, borrador_id: UUID, *, bloquear: bool = False) -> BorradorContenido:
+    stmt = select(BorradorContenido).where(
+        BorradorContenido.organizacion_id == ctx.organizacion_id, BorradorContenido.id == borrador_id,
+    )
+    if bloquear:
+        stmt = stmt.with_for_update()
+    borrador = db.scalar(stmt)
+    if borrador is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Borrador no encontrado')
+    return borrador
+
+
+def _borrador_out(borrador: BorradorContenido, ctx: Contexto, asignado: UUID | None) -> BorradorContenidoOut:
+    puede_editar = ctx.rol in EDITAR_BORRADOR and (ctx.rol != 'asesor' or asignado == ctx.membresia_id)
+    return BorradorContenidoOut(
+        id=borrador.id, organizacion_id=borrador.organizacion_id, inmueble_id=borrador.inmueble_id,
+        creado_por_membresia_id=borrador.creado_por_membresia_id, canal=borrador.canal, formato=borrador.formato,
+        titulo=borrador.titulo, caption=borrador.caption, guion=borrador.guion, hashtags=borrador.hashtags,
+        estado=borrador.estado, version=borrador.version,
+        permisos=BorradorPermisos(
+            editar=puede_editar and borrador.estado in ESTADOS_EDITABLES,
+            revisar=ctx.rol in REVISAR_BORRADOR and borrador.estado == 'pendiente_aprobacion',
+            reenviar=puede_editar and borrador.estado == 'requiere_cambios',
+        ),
+    )
+
+
+def _exigir_version(borrador: BorradorContenido, version: int) -> None:
+    if borrador.version != version:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'La versión del borrador cambió')
+
+
+def _guardar_borrador(
+    db: Session, ctx: Contexto, borrador: BorradorContenido, inmueble: Inmueble, accion: str,
+) -> BorradorContenidoOut:
+    db.flush()
+    _audit(db, ctx, f'borrador.{accion}', borrador.id)
+    # Capturar el resultado de esta mutación antes de liberar el lock al hacer commit.
+    salida = _borrador_out(borrador, ctx, inmueble.asignado_membresia_id)
+    db.commit()
+    return salida
+
+
+@router.get(BORRADORES, response_model=list[BorradorContenidoOut])
+def listar_borradores(
+    inmueble_id: UUID | None = None, estado: EstadoBorrador | None = None,
+    ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db),
+):
+    stmt = (
+        select(BorradorContenido, Inmueble.asignado_membresia_id)
+        .join(Inmueble, (Inmueble.organizacion_id == BorradorContenido.organizacion_id)
+              & (Inmueble.id == BorradorContenido.inmueble_id))
+        .where(BorradorContenido.organizacion_id == ctx.organizacion_id)
+    )
+    if inmueble_id:
+        stmt = stmt.where(BorradorContenido.inmueble_id == inmueble_id)
+    if estado:
+        stmt = stmt.where(BorradorContenido.estado == estado)
+    filas = db.execute(stmt.order_by(BorradorContenido.creado_en.desc()).limit(100))
+    return [_borrador_out(borrador, ctx, asignado) for borrador, asignado in filas]
+
+
+@router.post(BORRADORES, response_model=BorradorContenidoOut, status_code=201)
+def crear_borrador(
+    payload: BorradorContenidoCreate, ctx: Contexto = Depends(requiere(CREAR_BORRADOR)),
+    db: Session = Depends(get_db),
+):
+    """Crea un borrador en `pendiente_aprobacion`. No aprueba, programa ni publica nada."""
+    inmueble = _inmueble_de_org(db, ctx, payload.inmueble_id, bloquear_cartera=True)
+    _exigir_cartera(ctx, inmueble)
+    borrador = BorradorContenido(
+        **payload.model_dump(), organizacion_id=ctx.organizacion_id,
+        creado_por_membresia_id=ctx.membresia_id, estado='pendiente_aprobacion',
+    )
+    db.add(borrador)
+    return _guardar_borrador(db, ctx, borrador, inmueble, 'crear')
+
+
+@router.get(BORRADOR, response_model=BorradorContenidoOut)
+def leer_borrador(borrador_id: UUID, ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db)):
+    borrador = _borrador_de_org(db, ctx, borrador_id)
+    inmueble = _inmueble_de_org(db, ctx, borrador.inmueble_id)
+    return _borrador_out(borrador, ctx, inmueble.asignado_membresia_id)
+
+
+@router.patch(BORRADOR, response_model=BorradorContenidoOut)
+def editar_borrador(
+    borrador_id: UUID, payload: BorradorContenidoPatch,
+    ctx: Contexto = Depends(requiere(EDITAR_BORRADOR)), db: Session = Depends(get_db),
+):
+    borrador = _borrador_de_org(db, ctx, borrador_id, bloquear=True)
+    inmueble = _inmueble_de_org(db, ctx, borrador.inmueble_id, bloquear_cartera=True)
+    _exigir_cartera(ctx, inmueble)
+    _exigir_version(borrador, payload['version'])
+    if borrador.estado not in ESTADOS_EDITABLES:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'El borrador no se puede editar en este estado')
+    for campo, valor in payload.items():
+        if campo != 'version':
+            setattr(borrador, campo, valor)
+    borrador.version += 1
+    borrador.actualizado_en = func.clock_timestamp()
+    return _guardar_borrador(db, ctx, borrador, inmueble, 'editar')
+
+
+@router.get(REVISIONES, response_model=list[BorradorRevisionOut])
+def listar_revisiones_borrador(
+    borrador_id: UUID, ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db),
+):
+    _borrador_de_org(db, ctx, borrador_id)
+    return db.scalars(
+        select(BorradorRevision)
+        .where(BorradorRevision.organizacion_id == ctx.organizacion_id, BorradorRevision.borrador_id == borrador_id)
+        .order_by(BorradorRevision.version.desc())
+        .limit(100)
+    ).all()
+
+
+@router.post(REVISIONES, response_model=BorradorContenidoOut)
+def revisar_borrador(
+    borrador_id: UUID, payload: BorradorRevisionCreate,
+    ctx: Contexto = Depends(requiere(EDITAR_BORRADOR | REVISAR_BORRADOR)), db: Session = Depends(get_db),
+):
+    reenviar = payload.accion == 'reenviar'
+    roles = EDITAR_BORRADOR if reenviar else REVISAR_BORRADOR
+    if ctx.rol not in roles:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, 'Rol sin permiso para esta acción')
+
+    borrador = _borrador_de_org(db, ctx, borrador_id, bloquear=True)
+    inmueble = _inmueble_de_org(db, ctx, borrador.inmueble_id, bloquear_cartera=reenviar)
+    if reenviar:
+        _exigir_cartera(ctx, inmueble)
+    _exigir_version(borrador, payload.version)
+    origen, destino = TRANSICIONES_REVISION[payload.accion]
+    if borrador.estado != origen:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'La acción no está disponible en este estado')
+
+    borrador.estado = destino
+    borrador.version += 1
+    borrador.actualizado_en = func.clock_timestamp()
+    db.add(BorradorRevision(
+        organizacion_id=ctx.organizacion_id, borrador_id=borrador.id, creado_por_membresia_id=ctx.membresia_id,
+        accion=payload.accion, comentario=payload.comentario, version=borrador.version,
+        creado_en=func.clock_timestamp(),
+    ))
+    return _guardar_borrador(db, ctx, borrador, inmueble, payload.accion)

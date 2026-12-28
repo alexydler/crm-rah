@@ -5,7 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { ApiError, createRealApi, USE_MOCKS, type ApiClient, type Organizacion, type UsuarioActual } from "../lib/api";
 import { createMockApi } from "../lib/mock-api";
+import { ENABLE_ONBOARDING_DEMO } from "../lib/onboarding";
 import { ErrorScreen } from "./error-screen";
+import { MesaIcon } from "./mesa-icon";
 
 interface CrmContext {
   api: ApiClient;
@@ -30,7 +32,9 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const [validating, setValidating] = useState(true);
-  const login = pathname === "/login";
+  // Estas páginas gestionan su propio acceso; incluye el 404 de incorporación deshabilitada.
+  const sinContexto = pathname === "/login" || pathname === "/bienvenida" || pathname === "/incorporacion";
+  const mostrarIncorporacion = ENABLE_ONBOARDING_DEMO && !USE_MOCKS;
 
   function reportError(cause: unknown) {
     if (cause instanceof ApiError && cause.status === 401) {
@@ -41,7 +45,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     }
   }
   useEffect(() => {
-    if (login) return;
+    if (sinContexto) return;
     const controller = new AbortController();
     setValidating(true);
     setError(null);
@@ -63,7 +67,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       if (cause instanceof ApiError && cause.status === 401) router.replace("/login?motivo=sesion");
     }).finally(() => { if (!controller.signal.aborted) setValidating(false); });
     return () => controller.abort();
-  }, [api, login, attempt, router]);
+  }, [api, sinContexto, attempt, router]);
   useEffect(() => {
     const refresh = () => setAttempt(v => v + 1);
     window.addEventListener("focus", refresh);
@@ -71,7 +75,13 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => () => api.dispose(), [api]);
 
-  if (login) return <>{children}</>;
+  if (sinContexto) return <>{children}</>;
+  if (mostrarIncorporacion && error instanceof ApiError && error.status === 403) return (
+    <main className="wrap main">
+      <ErrorScreen error={error} />
+      <p><Link href="/incorporacion" className="button primary">Crear agencia o aceptar invitación</Link></p>
+    </main>
+  );
   if (error) return <main className="wrap main"><ErrorScreen error={error} retry={() => setAttempt(v => v + 1)} /></main>;
   if (!identity) return <main className="wrap main"><p role="status">Comprobando sesión y membresías…</p></main>;
   const org = identity.organizaciones.find(item => item.id === selected);
@@ -94,6 +104,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
 }
 
 function OrganizationFrame({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { api, organizacion, organizaciones, selectOrganizacion, reportError } = useCrm();
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -106,24 +117,36 @@ function OrganizationFrame({ children }: { children: ReactNode }) {
     }).catch(cause => { if (!controller.signal.aborted) { setError(cause); reportError(cause); } });
     return () => { controller.abort(); api.clearOrganization(organizacion.id); };
   }, [api, organizacion.id, attempt]);
-  return <div>
-    <header className="header"><div className="wrap header-inner">
-      <Link href="/" className="brand"><span className="brand-logo" aria-hidden="true">R</span><span>{organizacion.nombre_comercial}</span></Link>
-      <nav className="session-controls" aria-label="Secciones">
-        <Link href="/" className="button">Inmuebles</Link>
-        <Link href="/marca" className="button">Marca</Link>
+  return <div className="mesa-app">
+    <a href="#mesa-contenido" className="mesa-skip">Ir al contenido</a>
+    <aside className="mesa-rail">
+      <Link href="/" className="mesa-brand"><span><MesaIcon name="home" /></span> Mi mesa inmobiliaria</Link>
+      <nav className="mesa-nav" aria-label="Secciones">
+        <Link href="/" aria-current={pathname === "/" || pathname.startsWith("/inmuebles/") ? "page" : undefined}><MesaIcon name="home" /> Inmuebles</Link>
+        <Link href="/publicaciones" aria-current={pathname === "/publicaciones" ? "page" : undefined}><MesaIcon name="draft" /> Publicaciones</Link>
+        <Link href="/marca" aria-current={pathname === "/marca" ? "page" : undefined}><MesaIcon name="palette" /> Marca</Link>
+        {ENABLE_ONBOARDING_DEMO && !USE_MOCKS && <Link href="/incorporacion"><MesaIcon name="people" /> Incorporación</Link>}
       </nav>
-      <div className="session-controls">
-        {organizaciones.length > 1 && <label className="field">Inmobiliaria<select value={organizacion.id} onChange={e => selectOrganizacion(e.target.value)}>{organizaciones.map(org => <option key={org.id} value={org.id}>{org.nombre_comercial}</option>)}</select></label>}
-        <span className="env-chip">{USE_MOCKS ? "DEMO · MOCK" : "DEMO · API V2"}</span>
-        <span className="status" aria-label={`Rol en esta inmobiliaria: ${organizacion.rol}`}>{organizacion.rol}</span>
-        {!USE_MOCKS && <form action="/auth/logout" method="post"><button className="button" type="submit">Cerrar sesión local</button></form>}
+      <Link className="mesa-rail-pie" href="/bienvenida">Ver presentación <MesaIcon name="arrow" /></Link>
+    </aside>
+    <header className="mesa-top">
+      <div className="mesa-agencia">
+        {organizaciones.length > 1 ? <label className="field">Inmobiliaria<select value={organizacion.id} onChange={e => selectOrganizacion(e.target.value)}>{organizaciones.map(org => <option key={org.id} value={org.id}>{org.nombre_comercial}</option>)}</select></label>
+          : <><span>Inmobiliaria</span><strong>{organizacion.nombre_comercial}</strong></>}
       </div>
-    </div></header>
-    <main className="wrap main">
-      <p className="warning">{USE_MOCKS ? "Simulación local: sesión y dos inmobiliarias ficticias. No acredita seguridad multitenant." : "Integración v2 en pruebas: utiliza solo datos y fotografías ficticios."}</p>
+      <details className="mesa-cuenta">
+        <summary><MesaIcon name="more" /> Cuenta</summary>
+        <div className="mesa-cuenta-menu">
+          <p aria-label={`Rol en esta inmobiliaria: ${organizacion.rol}`}>Rol: <strong>{organizacion.rol}</strong></p>
+          <p>{USE_MOCKS ? "Sesión simulada" : "Sesión local"}</p>
+          <Link href="/bienvenida" className="mesa-link">Ver presentación</Link>
+          {!USE_MOCKS && <form action="/auth/logout" method="post"><button className="button" type="submit">Cerrar sesión local</button></form>}
+        </div>
+      </details>
+    </header>
+    <main className="mesa-main" id="mesa-contenido" tabIndex={-1}>
       {error ? <ErrorScreen error={error} retry={() => setAttempt(v => v + 1)} /> : !ready ? <p role="status">Cargando inmobiliaria…</p> : children}
     </main>
-    <footer className="wrap footer">CRM RAH VZLA · DEMO · Sin afiliación oficial a Rent-A-House · USD/VES sin conversión automática</footer>
+    <footer className="mesa-footer">DEMO local · Datos ficticios · Sin afiliación oficial a Rent-A-House</footer>
   </div>;
 }

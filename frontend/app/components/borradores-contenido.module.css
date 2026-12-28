@@ -1,0 +1,176 @@
+.panel {
+  --editor-accent: var(--mesa-red);
+  --editor-muted: var(--mesa-muted);
+  --editor-line: var(--mesa-line);
+  --editor-paper: var(--mesa-paper);
+  overflow-wrap: anywhere;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+}
+
+.draft {
+  width: 100%;
+  min-height: 44px;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--editor-line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.draft:hover,
+.draft[aria-current="true"] {
+  background: var(--editor-paper);
+  border-color: var(--editor-accent);
+}
+
+.draftTitle {
+  display: block;
+  font-weight: 700;
+  margin-block-end: 5px;
+}
+
+.draftMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--editor-muted);
+  font-size: 15px;
+}
+
+.estado {
+  text-transform: none;
+  width: auto;
+}
+
+.estado[data-estado="requiere_cambios"] {
+  background: #fff1d7;
+  color: #744a10;
+}
+
+.estado[data-estado="aprobado"] {
+  background: var(--editor-paper);
+  color: var(--mesa-ink);
+}
+
+.estado[data-estado="aprobado"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  align-self: center;
+  border-radius: 50%;
+  background: var(--mesa-mint);
+}
+
+.callout,
+.detail {
+  padding: 16px;
+  border-radius: 10px;
+}
+
+.callout {
+  background: var(--editor-paper);
+  color: var(--editor-muted);
+  border: 1px dashed var(--editor-line);
+}
+
+.detail {
+  border: 1px solid var(--editor-line);
+  display: grid;
+  gap: 12px;
+}
+
+.detail h3 {
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 750;
+}
+
+.detail [role="status"]:empty {
+  display: none;
+}
+
+.fields,
+.copy {
+  display: grid;
+  min-inline-size: 0;
+  gap: 14px;
+}
+
+.subheading,
+.copy dt {
+  font-weight: 700;
+  margin-block-end: 5px;
+}
+
+.fields textarea {
+  width: 100%;
+  border: 1px solid var(--mesa-input);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.fields input,
+.fields select {
+  width: 100%;
+}
+
+.copy dd,
+.note {
+  white-space: pre-wrap;
+}
+
+.workflow,
+.history {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--editor-line);
+}
+
+.workflow > p {
+  margin-block-end: 8px;
+}
+
+.hint {
+  color: var(--editor-muted);
+  font-size: 15px;
+}
+
+.history li {
+  border-inline-start: 2px solid var(--editor-line);
+  padding: 5px 12px 12px;
+}
+
+.conflict {
+  padding: 12px;
+  background: #fff1d7;
+  color: #744a10;
+  border-radius: 8px;
+}
+
+.conflict button {
+  margin-block-start: 8px;
+}
+
+.panel button {
+  white-space: normal;
+}
+
+@media (max-width: 780px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+}

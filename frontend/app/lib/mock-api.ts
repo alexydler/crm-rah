@@ -1,5 +1,12 @@
-import { ApiError, canCreateInmueble, canEditInmueble, canEditMarca, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate, type MarcaUpdate, type Organizacion, type UsuarioActual } from "./api";
-import type { Inmueble, Marca, MediaAsset } from "../types";
+import {
+  ApiError, CAMPOS_BORRADOR, CAMPOS_REVISION, borradorInput, canCreateInmueble, canEditInmueble,
+  canEditMarca, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate,
+  type MarcaUpdate, type Organizacion, type UsuarioActual,
+} from "./api";
+import {
+  ACCIONES_REVISION, FORMATOS_BORRADOR, type BorradorContenido, type Inmueble, type Marca,
+  type MediaAsset, type RevisionBorrador,
+} from "../types";
 
 export const CARACAS = "11111111-1111-4111-8111-111111111111";
 export const VALENCIA = "22222222-2222-4222-8222-222222222222";
@@ -10,6 +17,10 @@ export const DEMO_USER: UsuarioActual = {
     { id: VALENCIA, slug: "demo-valencia", nombre_comercial: "Inmobiliaria DEMO Valencia", rol: "asesor" },
   ],
 };
+
+type BorradorGuardado = Omit<BorradorContenido, "permisos">;
+const membresiaDemo = (org: string) => org === CARACAS
+  ? "11111111-1111-4111-8111-111111111112" : "22222222-2222-4222-8222-222222222223";
 
 export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_USER)): ApiClient {
   const organizaciones: Organizacion[] = structuredClone(DEMO_USER.organizaciones);
@@ -29,6 +40,22 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
   }]));
   const media = new Map<string, { asset: Omit<MediaAsset, "url_temporal">; archivo: File }[]>();
   const urls = new Map<string, string>();
+  const borradores: BorradorGuardado[] = inmuebles.map((item, index) => ({
+    id: index ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2" : "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+    organizacion_id: item.organizacion_id, inmueble_id: item.id, canal: "instagram",
+    creado_por_membresia_id: index ? membresiaDemo(item.organizacion_id) : "11111111-1111-4111-8111-111111111113",
+    titulo: index ? "DEMO · Historia del apartamento de Valencia" : "DEMO · Recorrido por el apartamento de Caracas",
+    caption: "Conoce la distribución de este apartamento ficticio. Material para la demostración del CRM.",
+    guion: "Abrir con un plano general de la sala. Cerrar con el plano de la terraza ficticia.",
+    hashtags: ["#InmuebleFicticio", "#DemoCRM"], formato: index ? "historia" : "reel",
+    estado: index ? "requiere_cambios" : "pendiente_aprobacion", version: index ? 2 : 1,
+  }));
+  const revisiones: RevisionBorrador[] = [{
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3", borrador_id: borradores[1].id,
+    creado_por_membresia_id: "22222222-2222-4222-8222-222222222224",
+    accion: "requerir_cambios", comentario: "Aclara que el recorrido es ilustrativo.",
+    version: 2, creado_en: "2026-10-03T14:00:00Z",
+  }];
   function session(signal?: AbortSignal) {
     signal?.throwIfAborted();
     if (!user) throw new ApiError(401);
@@ -47,6 +74,21 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
     const item = inmuebles.find(p => p.id === id && p.organizacion_id === org);
     if (!item) throw new ApiError(404);
     return item;
+  }
+  function draft(org: string, id: string, signal?: AbortSignal) {
+    const membership = member(org, signal);
+    const item = borradores.find(value => value.organizacion_id === org && value.id === id);
+    if (!item) throw new ApiError(404);
+    return { item, membership };
+  }
+  function draftResponse(item: BorradorGuardado, membership: Organizacion): BorradorContenido {
+    const canWrite = ["propietario", "gerente", "asesor", "marketing"].includes(membership.rol)
+      && item.creado_por_membresia_id === membresiaDemo(membership.id);
+    return structuredClone({ ...item, permisos: {
+      editar: canWrite && item.estado !== "aprobado",
+      revisar: ["propietario", "gerente"].includes(membership.rol) && item.estado === "pendiente_aprobacion",
+      reenviar: canWrite && item.estado === "requiere_cambios",
+    } });
   }
   function validate(org: string, input: InmuebleCreate, id?: string) {
     if (!input.titulo?.trim() || input.titulo.trim().length < 3 || !input.zona?.trim() || typeof input.precio !== "string" || !/^\d{1,12}(\.\d{1,2})?$/.test(input.precio) || !["USD", "VES"].includes(input.moneda)) throw new ApiError(422);
@@ -116,6 +158,53 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
         orden: media.get(id)?.length || 0, content_type: archivo.type };
       media.set(id, [...media.get(id) || [], { asset, archivo }]);
       return response(org, asset, archivo);
+    },
+    async getBorradores(org, filtros, signal) {
+      const membership = member(org, signal);
+      property(org, filtros.inmueble_id, signal);
+      return borradores.filter(item => item.organizacion_id === org && item.inmueble_id === filtros.inmueble_id
+        && (!filtros.estado || item.estado === filtros.estado)).map(item => draftResponse(item, membership));
+    },
+    async getBorrador(org, id, signal) {
+      const { item, membership } = draft(org, id, signal);
+      return draftResponse(item, membership);
+    },
+    async updateBorrador(org, id, input, signal) {
+      const { item, membership } = draft(org, id, signal);
+      if (!draftResponse(item, membership).permisos.editar) throw new ApiError(403);
+      const { version, ...changes } = writeInput(borradorInput(input, CAMPOS_BORRADOR));
+      if (version !== item.version) throw new ApiError(409);
+      const updated = { ...item, ...changes };
+      if (typeof updated.titulo !== "string" || updated.titulo.trim().length < 3 || updated.titulo.length > 180
+        || typeof updated.caption !== "string" || updated.caption.length > 2200
+        || typeof updated.guion !== "string" || updated.guion.length > 10000
+        || !FORMATOS_BORRADOR.includes(updated.formato)
+        || !Array.isArray(updated.hashtags) || updated.hashtags.length > 30
+        || updated.hashtags.some(tag => typeof tag !== "string" || !tag.replace(/^[#\s]+/u, "") || tag.replace(/^[#\s]+/u, "").length > 60)) throw new ApiError(422);
+      updated.hashtags = [...new Set(updated.hashtags.map(tag => `#${tag.trim().replace(/^#+/u, "").replaceAll(" ", "")}`))];
+      Object.assign(item, updated, { version: version + 1 });
+      return draftResponse(item, membership);
+    },
+    async getRevisiones(org, id, signal) {
+      draft(org, id, signal);
+      return structuredClone(revisiones.filter(item => item.borrador_id === id));
+    },
+    async createRevision(org, id, input, signal) {
+      const { item, membership } = draft(org, id, signal);
+      const { version, accion, comentario } = borradorInput(input, CAMPOS_REVISION);
+      if (!ACCIONES_REVISION.includes(accion) || (comentario != null && typeof comentario !== "string")) throw new ApiError(422);
+      const permisos = draftResponse(item, membership).permisos;
+      if (accion === "reenviar" ? !permisos.reenviar : !permisos.revisar) throw new ApiError(403);
+      if (version !== item.version) throw new ApiError(409);
+      const note = comentario?.trim() || null;
+      if (accion === "requerir_cambios" && !note) throw new ApiError(422);
+      item.estado = accion === "aprobar" ? "aprobado" : accion === "requerir_cambios" ? "requiere_cambios" : "pendiente_aprobacion";
+      item.version++;
+      revisiones.unshift({
+        id: crypto.randomUUID(), borrador_id: id, creado_por_membresia_id: membresiaDemo(org), accion,
+        comentario: note, version: item.version, creado_en: new Date().toISOString(),
+      });
+      return draftResponse(item, membership);
     },
     clearOrganization,
     dispose() { for (const url of urls.keys()) URL.revokeObjectURL(url); urls.clear(); },

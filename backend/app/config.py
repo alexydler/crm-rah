@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     enable_v1_demo: bool = False
     # Si se habilita v1, se acota a esta organización DEMO (RLS) y nunca a datos de agencias.
     v1_demo_organizacion_id: UUID | None = None
+    enable_onboarding_demo: bool = False
 
     model_config = SettingsConfigDict(env_file='.env', extra='ignore')
 

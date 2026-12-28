@@ -1,8 +1,12 @@
+from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator, with_config,
+)
+from typing_extensions import Required, TypedDict
 
 
 Tipo = Literal['apartamento', 'casa', 'quinta', 'townhouse', 'local', 'oficina', 'galpon', 'terreno']
@@ -165,3 +169,121 @@ class MarcaPatch(BaseModel):
         if nulos:
             raise ValueError(f'No se admite null en: {", ".join(nulos)}')
         return data
+
+
+# ---------------------------------------------------------------------------------------------
+# Borradores de contenido y revisión interna.
+# El cliente no puede fijar `id`, `organizacion_id`, `creado_por_membresia_id` ni `estado`:
+# todo borrador nace en `pendiente_aprobacion` y nada se publica en esta fase.
+# ---------------------------------------------------------------------------------------------
+
+CanalBorrador = Literal['instagram']
+FormatoBorrador = Literal['reel', 'carrusel', 'historia', 'post']
+EstadoBorrador = Literal['pendiente_aprobacion', 'requiere_cambios', 'aprobado']
+AccionRevisionBorrador = Literal['aprobar', 'requerir_cambios', 'reenviar']
+VersionBorrador = Annotated[int, Field(strict=True, gt=0)]
+TituloBorrador = Annotated[str, Field(min_length=3, max_length=180)]
+CaptionBorrador = Annotated[str, Field(max_length=2200)]
+GuionBorrador = Annotated[str, Field(max_length=10000)]
+
+
+def _normalizar_hashtags(valores: list[str]) -> list[str]:
+    salida: list[str] = []
+    for valor in valores:
+        limpio = valor.strip().lstrip('#').replace(' ', '')
+        if not limpio:
+            raise ValueError('Hashtag vacío')
+        if len(limpio) > 60:
+            raise ValueError('Hashtag demasiado largo (máx. 60)')
+        etiqueta = f'#{limpio}'
+        if etiqueta not in salida:
+            salida.append(etiqueta)
+    return salida
+
+
+HashtagsBorrador = Annotated[list[str], Field(max_length=30), AfterValidator(_normalizar_hashtags)]
+
+
+class BorradorContenidoCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    inmueble_id: UUID
+    canal: CanalBorrador = 'instagram'
+    formato: FormatoBorrador = 'reel'
+    titulo: TituloBorrador
+    caption: CaptionBorrador = ''
+    guion: GuionBorrador = ''
+    hashtags: HashtagsBorrador = Field(default_factory=list)
+
+
+@with_config(ConfigDict(extra='forbid', json_schema_extra={'minProperties': 2}))
+class _CamposBorradorPatch(TypedDict, total=False):
+    version: Required[VersionBorrador]
+    titulo: TituloBorrador
+    caption: CaptionBorrador
+    guion: GuionBorrador
+    hashtags: HashtagsBorrador
+    formato: FormatoBorrador
+
+
+def _exigir_cambios(datos: _CamposBorradorPatch) -> _CamposBorradorPatch:
+    if len(datos) == 1:
+        raise ValueError('Envíe al menos un campo para editar')
+    return datos
+
+
+BorradorContenidoPatch = Annotated[_CamposBorradorPatch, AfterValidator(_exigir_cambios)]
+
+
+class BorradorPermisos(BaseModel):
+    editar: bool
+    revisar: bool
+    reenviar: bool
+
+
+class BorradorContenidoOut(BaseModel):
+    id: UUID
+    organizacion_id: UUID
+    inmueble_id: UUID
+    creado_por_membresia_id: UUID
+    canal: CanalBorrador
+    formato: FormatoBorrador
+    titulo: str
+    caption: str
+    guion: str
+    hashtags: list[str]
+    estado: EstadoBorrador
+    version: VersionBorrador
+    permisos: BorradorPermisos
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BorradorRevisionCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    version: VersionBorrador
+    accion: AccionRevisionBorrador
+    comentario: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+
+    @model_validator(mode='after')
+    def exigir_motivo(self) -> Self:
+        if self.accion == 'requerir_cambios' and not self.comentario:
+            raise ValueError('Indique el motivo para requerir cambios')
+        return self
+
+
+class BorradorRevisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    borrador_id: UUID
+    creado_por_membresia_id: UUID
+    accion: AccionRevisionBorrador
+    comentario: str | None
+    version: VersionBorrador
+    creado_en: datetime
+
+    @field_validator('creado_en')
+    @classmethod
+    def en_utc(cls, valor: datetime) -> datetime:
+        return valor.astimezone(timezone.utc)

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 type Entry<T> = { value: T; expiresAt: number };
-export interface LoginTransaction { verifier: string; state: string; nonce: string }
+export interface LoginTransaction { verifier: string; state: string; nonce: string; volverAIncorporacion?: boolean }
 interface Session { accessToken: string }
 const globalStore = globalThis as typeof globalThis & {
   crmSessions?: Map<string, Entry<Session>>;
