@@ -181,3 +181,50 @@ class InmuebleMedia(Base):
     orden: Mapped[int] = mapped_column(Integer, default=0)
     content_type: Mapped[str] = mapped_column(String(80))
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# Valores del CHECK de la migración 0006. En esta fase solo existe el estado inicial:
+# nada se aprueba, programa ni publica desde el MCP ni desde la API.
+ESTADO_BORRADOR = ('pendiente_aprobacion',)
+CANAL_BORRADOR = ('instagram',)
+FORMATO_BORRADOR = ('reel', 'carrusel', 'historia', 'post')
+
+
+class BorradorContenido(Base):
+    """Borrador de contenido de marketing ligado a un inmueble (migración 0006).
+
+    Nace siempre en ``pendiente_aprobacion``; la aprobación humana y cualquier
+    publicación quedan fuera de esta fase (contrato: exportación manual).
+    """
+
+    __tablename__ = 'borradores_contenido'
+    __table_args__ = (
+        UniqueConstraint('organizacion_id', 'id', name='uq_borradores_org_id'),
+        ForeignKeyConstraint(
+            ['organizacion_id', 'inmueble_id'], ['inmuebles.organizacion_id', 'inmuebles.id'],
+            ondelete='CASCADE', name='fk_borradores_inmueble_org',
+        ),
+        ForeignKeyConstraint(
+            ['organizacion_id', 'creado_por_membresia_id'], ['membresias.organizacion_id', 'membresias.id'],
+            name='fk_borradores_creado_por_org',
+        ),
+        Index('idx_borradores_org_estado', 'organizacion_id', 'estado', 'creado_en'),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organizacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('organizaciones.id', ondelete='CASCADE')
+    )
+    inmueble_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    creado_por_membresia_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    canal: Mapped[str] = mapped_column(String(24), default='instagram', server_default=text("'instagram'"))
+    formato: Mapped[str] = mapped_column(String(24), default='reel', server_default=text("'reel'"))
+    titulo: Mapped[str] = mapped_column(String(180))
+    caption: Mapped[str] = mapped_column(Text, default='', server_default=text("''"))
+    guion: Mapped[str] = mapped_column(Text, default='', server_default=text("''"))
+    hashtags: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    estado: Mapped[str] = mapped_column(
+        String(30), default='pendiente_aprobacion', server_default=text("'pendiente_aprobacion'")
+    )
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

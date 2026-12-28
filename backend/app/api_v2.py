@@ -17,14 +17,16 @@ from sqlalchemy.orm import Session
 from .auth import Usuario, get_current_user
 from .db import bind_tenant, get_db
 from .imagenes import leer_imagen_validada
-from .models import AuditoriaEvento, Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion
+from .models import (
+    AuditoriaEvento, BorradorContenido, Inmueble, InmuebleMedia, MarcaOrganizacion, Membresia, Organizacion,
+)
 from .schemas import (
-    Estado, InmuebleCreateV2, InmuebleOutV2, InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut,
-    OrganizacionOut, Tipo,
+    BorradorContenidoCreate, BorradorContenidoOut, Estado, EstadoBorrador, InmuebleCreateV2, InmuebleOutV2,
+    InmueblePatchV2, MarcaOut, MarcaPatch, MediaOut, MeOut, OrganizacionOut, Tipo,
 )
 from .storage import Storage, clave_original, get_storage
 from .tenancy import (
-    CREAR_INMUEBLE, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto,
+    CREAR_BORRADOR, CREAR_INMUEBLE, EDITAR_INMUEBLE, EDITAR_MARCA, GESTIONAR_MIEMBROS, LEER, SUBIR_MEDIA, Contexto,
     membresias_activas, requiere,
 )
 
@@ -308,3 +310,54 @@ async def subir_media(
         raise
     db.refresh(media)
     return _media_out(ctx, media, storage)
+
+
+# ------------------------------------------------------------------ borradores de contenido
+
+def _borrador_de_org(db: Session, ctx: Contexto, borrador_id: UUID) -> BorradorContenido:
+    borrador = db.scalar(
+        select(BorradorContenido).where(
+            BorradorContenido.organizacion_id == ctx.organizacion_id, BorradorContenido.id == borrador_id)
+    )
+    if borrador is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Borrador no encontrado')
+    return borrador
+
+
+@router.get(ORG + '/borradores-contenido', response_model=list[BorradorContenidoOut])
+def listar_borradores(
+    inmueble_id: UUID | None = None, estado: EstadoBorrador | None = None,
+    ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db),
+):
+    stmt = select(BorradorContenido).where(BorradorContenido.organizacion_id == ctx.organizacion_id)
+    if inmueble_id:
+        stmt = stmt.where(BorradorContenido.inmueble_id == inmueble_id)
+    if estado:
+        stmt = stmt.where(BorradorContenido.estado == estado)
+    return db.scalars(stmt.order_by(BorradorContenido.creado_en.desc()).limit(100)).all()
+
+
+@router.post(ORG + '/borradores-contenido', response_model=BorradorContenidoOut, status_code=201)
+def crear_borrador(
+    payload: BorradorContenidoCreate, ctx: Contexto = Depends(requiere(CREAR_BORRADOR)),
+    db: Session = Depends(get_db),
+):
+    """Crea un borrador en `pendiente_aprobacion`. No aprueba, programa ni publica nada."""
+    inmueble = _inmueble_de_org(db, ctx, payload.inmueble_id)
+    _exigir_cartera(ctx, inmueble)
+    borrador = BorradorContenido(
+        **payload.model_dump(), organizacion_id=ctx.organizacion_id,
+        creado_por_membresia_id=ctx.membresia_id, estado='pendiente_aprobacion',
+    )
+    db.add(borrador)
+    db.flush()
+    db.refresh(borrador)
+    _audit(db, ctx, 'borrador.crear', borrador.id)
+    db.commit()
+    db.refresh(borrador)
+    return borrador
+
+
+@router.get(ORG + '/borradores-contenido/{borrador_id}', response_model=BorradorContenidoOut)
+def leer_borrador(borrador_id: UUID, ctx: Contexto = Depends(requiere(LEER)), db: Session = Depends(get_db)):
+    return _borrador_de_org(db, ctx, borrador_id)

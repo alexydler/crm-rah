@@ -1,5 +1,24 @@
 # Registro de cambios
 
+## MCP de lectura y borradores (rama `mcp-lectura-borradores`, pendiente de fusionar)
+- Servidor MCP local por stdio en `mcp-server/` (ver su README): lee organizaciones,
+  inmuebles con fotos, marca y resumen de cartera, y crea/lista borradores de contenido.
+  Habla solo con la API v2 con el token OIDC del usuario; la autorización sigue siendo
+  membresía en BD + roles + RLS. No aprueba, programa, publica ni responde mensajes.
+- Borradores de contenido: migración `0006` (`borradores_contenido`, RLS, FK compuestas
+  a inmueble y membresía de la misma organización) y endpoints
+  `GET/POST /api/v2/organizaciones/{id}/borradores-contenido` (+ detalle). Nacen siempre
+  en `pendiente_aprobacion`; el cliente no puede fijar estado ni organización (422).
+  Crear exige propietario/gerente/marketing/asesor (asesor solo su cartera); `consulta`
+  solo lee. Cada creación queda en auditoría (`borrador.crear`).
+- Pruebas: backend pytest 95/95 contra PostgreSQL real (esquema espejo y SQL reales
+  init+0001..0006); cadena Alembic 0001→0006 con downgrade a 0005 y vuelta a head;
+  MCP 6/6 con API simulada y `tools/list` verificado por stdio.
+- Pendiente en la Mac del integrador: bajar la rama, `scripts/dev-up.sh` (aplica 0006),
+  token OIDC local y prueba con un cliente MCP real. Publicar en Instagram sigue siendo
+  exportación manual hasta aprobar el cambio de contrato.
+- Sigue siendo DEMO local con datos ficticios; no listo para producción ni datos reales.
+
 ## Cierre del Sprint 02 (rama `cierre-sprint02`, pendiente de fusionar)
 - Marca por organización: migración `0003` con RLS, `GET /api/v2/organizaciones/{id}/marca`
   para todos los roles (sin fila devuelve la marca por defecto) y `PATCH` solo propietario;

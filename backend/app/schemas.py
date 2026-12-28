@@ -165,3 +165,56 @@ class MarcaPatch(BaseModel):
         if nulos:
             raise ValueError(f'No se admite null en: {", ".join(nulos)}')
         return data
+
+
+# ---------------------------------------------------------------------------------------------
+# Borradores de contenido (migración 0006, MCP de lectura y borradores).
+# El cliente no puede fijar `id`, `organizacion_id`, `creado_por_membresia_id` ni `estado`:
+# todo borrador nace en `pendiente_aprobacion` y nada se publica en esta fase.
+# ---------------------------------------------------------------------------------------------
+
+CanalBorrador = Literal['instagram']
+FormatoBorrador = Literal['reel', 'carrusel', 'historia', 'post']
+EstadoBorrador = Literal['pendiente_aprobacion']
+
+
+class BorradorContenidoCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    inmueble_id: UUID
+    canal: CanalBorrador = 'instagram'
+    formato: FormatoBorrador = 'reel'
+    titulo: str = Field(min_length=3, max_length=180)
+    caption: str = Field(default='', max_length=2200)
+    guion: str = Field(default='', max_length=10000)
+    hashtags: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator('hashtags')
+    @classmethod
+    def normalizar_hashtags(cls, valores: list[str]) -> list[str]:
+        salida: list[str] = []
+        for valor in valores:
+            limpio = valor.strip().lstrip('#').replace(' ', '')
+            if not limpio:
+                raise ValueError('Hashtag vacío')
+            if len(limpio) > 60:
+                raise ValueError('Hashtag demasiado largo (máx. 60)')
+            etiqueta = f'#{limpio}'
+            if etiqueta not in salida:
+                salida.append(etiqueta)
+        return salida
+
+
+class BorradorContenidoOut(BaseModel):
+    id: UUID
+    organizacion_id: UUID
+    inmueble_id: UUID
+    creado_por_membresia_id: UUID
+    canal: CanalBorrador
+    formato: FormatoBorrador
+    titulo: str
+    caption: str
+    guion: str
+    hashtags: list[str]
+    estado: EstadoBorrador
+    model_config = ConfigDict(from_attributes=True)
