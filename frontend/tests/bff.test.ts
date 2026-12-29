@@ -73,7 +73,7 @@ test("BFF borradores: allowlist por método y filtros de colección, sesión y e
 
   const query = `${collection}?inmueble_id=${inmueble}&estado=aprobado`;
   assert.equal((await GET(request(query, "GET", { cookie: false }))).status, 401);
-  assert.equal((await POST(request(collection, "POST"))).status, 404);
+  assert.equal((await POST(request(collection, "POST"))).status, 200); // crear borrador post (portada y copy)
   assert.equal((await POST(request(detail, "POST"))).status, 404);
   assert.equal((await PATCH(request(revisions, "PATCH"))).status, 404);
   assert.equal((await GET(request(`${detail}/atributos`))).status, 404);
@@ -86,17 +86,17 @@ test("BFF borradores: allowlist por método y filtros de colección, sesión y e
   ]) assert.equal((await GET(request(path))).status, 422, path);
   assert.equal((await POST(request(revisions, "POST", { origin: "https://ajeno.invalid" }))).status, 403);
   assert.equal((await PATCH(request(detail, "PATCH", { origin: "https://ajeno.invalid" }))).status, 403);
-  assert.equal(calls.length, 0);
+  assert.equal(calls.length, 1);
   assert.equal((await GET(request(query))).status, 200);
   assert.equal((await GET(request(detail))).status, 200);
   assert.equal((await GET(request(revisions))).status, 200);
   assert.equal((await PATCH(request(detail, "PATCH"))).status, 200);
   assert.equal((await POST(request(revisions, "POST"))).status, 200);
   assert.deepEqual(calls.map(({ path, method }) => [method, path]), [
-    ["GET", query], ["GET", detail], ["GET", revisions], ["PATCH", detail], ["POST", revisions],
+    ["POST", collection], ["GET", query], ["GET", detail], ["GET", revisions], ["PATCH", detail], ["POST", revisions],
   ]);
-  assert.equal(calls[3].body, '{"version":1}');
   assert.equal(calls[4].body, '{"version":1}');
+  assert.equal(calls[5].body, '{"version":1}');
   for (status of [403, 404, 409, 422]) {
     const response = await PATCH(request(detail, "PATCH"));
     assert.equal(response.status, status);

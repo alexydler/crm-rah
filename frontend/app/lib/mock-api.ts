@@ -1,6 +1,6 @@
 import {
   ApiError, CAMPOS_BORRADOR, CAMPOS_REVISION, borradorInput, canCreateInmueble, canEditInmueble,
-  canEditMarca, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate,
+  canCreateBorrador, canEditMarca, orgPath, writeInput, validatePhoto, type ApiClient, type InmuebleCreate,
   type MarcaUpdate, type Organizacion, type UsuarioActual,
 } from "./api";
 import {
@@ -164,6 +164,19 @@ export function createMockApi(user: UsuarioActual | null = structuredClone(DEMO_
       property(org, filtros.inmueble_id, signal);
       return borradores.filter(item => item.organizacion_id === org && item.inmueble_id === filtros.inmueble_id
         && (!filtros.estado || item.estado === filtros.estado)).map(item => draftResponse(item, membership));
+    },
+    async createBorrador(org, input, signal) {
+      const membership = member(org, signal);
+      if (!canCreateBorrador(membership.rol)) throw new ApiError(403);
+      const item = property(org, input.inmueble_id, signal);
+      if (membership.rol === "asesor" && item.asignado_membresia_id !== membresiaDemo(org)) throw new ApiError(403);
+      if (input.titulo.trim().length < 3 || input.titulo.length > 180 || input.caption.length > 2200 || input.hashtags.length > 30) throw new ApiError(422);
+      const nuevo = { id: crypto.randomUUID(), organizacion_id: org, inmueble_id: input.inmueble_id,
+        creado_por_membresia_id: membresiaDemo(org), canal: "instagram" as const, formato: input.formato,
+        titulo: input.titulo, caption: input.caption, guion: input.guion, hashtags: input.hashtags,
+        estado: "pendiente_aprobacion" as const, version: 1 };
+      borradores.unshift(nuevo);
+      return draftResponse(nuevo, membership);
     },
     async getBorrador(org, id, signal) {
       const { item, membership } = draft(org, id, signal);

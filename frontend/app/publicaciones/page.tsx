@@ -6,6 +6,7 @@ import { BorradoresContenido } from "../components/borradores-contenido";
 import { useCrm } from "../components/crm-provider";
 import { ErrorScreen } from "../components/error-screen";
 import { MesaIcon } from "../components/mesa-icon";
+import { PortadaCopy } from "../components/portada-copy";
 import { formatMoney, type Inmueble, type MediaAsset } from "../types";
 
 const dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
@@ -38,6 +39,7 @@ export default function Publicaciones() {
       <nav className="button-row mesa-publicacion-atajos" aria-label="Ir a una sección de Publicaciones">
         {inmueble && <a href="#revision-publicaciones" className="button mesa-atajo-revision"><MesaIcon name="draft" /> Ir a revisión</a>}
         <a href="#agenda-publicaciones" className="button"><MesaIcon name="calendar" /> Ver agenda</a>
+        <PortadaCopy inmueble={inmueble} />
       </nav>
     </div>
     {inmuebles === null ? <p role="status">Cargando inmuebles…</p> : inmueble ? <>

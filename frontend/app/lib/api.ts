@@ -21,6 +21,8 @@ export interface Filtros { tipo?: Tipo; estado?: Estado }
 export interface FiltrosBorrador { inmueble_id: string; estado?: EstadoBorrador }
 export type BorradorUpdate = { version: number } & Partial<Pick<BorradorContenido, "titulo" | "caption" | "guion" | "hashtags" | "formato">>;
 export interface RevisionCreate { version: number; accion: AccionRevision; comentario?: string | null }
+export interface BorradorCreate { inmueble_id: string; canal: "instagram"; formato: "post"; titulo: string; caption: string; guion: string; hashtags: string[] }
+export const canCreateBorrador = (rol: Rol) => ["propietario", "gerente", "asesor", "marketing"].includes(rol);
 export interface ApiClient {
   getMe(signal?: AbortSignal): Promise<UsuarioActual>;
   getOrganizaciones(signal?: AbortSignal): Promise<Organizacion[]>;
@@ -34,6 +36,7 @@ export interface ApiClient {
   getMedia(org: string, id: string, signal?: AbortSignal): Promise<MediaAsset[]>;
   uploadMedia(org: string, id: string, archivo: File, etiqueta?: string, signal?: AbortSignal): Promise<MediaAsset>;
   getBorradores(org: string, filtros: FiltrosBorrador, signal?: AbortSignal): Promise<BorradorContenido[]>;
+  createBorrador(org: string, input: BorradorCreate, signal?: AbortSignal): Promise<BorradorContenido>;
   getBorrador(org: string, id: string, signal?: AbortSignal): Promise<BorradorContenido>;
   updateBorrador(org: string, id: string, input: BorradorUpdate, signal?: AbortSignal): Promise<BorradorContenido>;
   getRevisiones(org: string, id: string, signal?: AbortSignal): Promise<RevisionBorrador[]>;
@@ -118,7 +121,7 @@ export function allowedV2Path(path: string, method: string): boolean {
   if (parts.length === 5) return method === "GET";
   if (parts.length === 6 && parts[5] === "marca") return ["GET", "PATCH"].includes(method);
   if (parts[5] === "borradores-contenido") {
-    if (parts.length === 6) return method === "GET";
+    if (parts.length === 6) return ["GET", "POST"].includes(method);
     if (!UUID.test(parts[6] || "")) return false;
     if (parts.length === 7) return ["GET", "PATCH"].includes(method);
     return parts.length === 8 && parts[7] === "revisiones" && ["GET", "POST"].includes(method);
@@ -219,6 +222,8 @@ export function createRealApi(transport: typeof fetch = fetch): ApiClient {
       if (!Array.isArray(items)) throw new ApiError(502);
       return items.map(item => borrador(item, org, filtros));
     },
+    createBorrador: async (org, input, signal) =>
+      borrador(await request(`${orgPath(org)}/borradores-contenido`, signal, body("POST", input)), org, { inmueble_id: input.inmueble_id }),
     getBorrador: async (org, id, signal) => borrador(await request(borradorPath(org, id), signal), org, { id }),
     updateBorrador: async (org, id, input, signal) =>
       borrador(await request(borradorPath(org, id), signal, body("PATCH", borradorInput(input, CAMPOS_BORRADOR))), org, { id }),
