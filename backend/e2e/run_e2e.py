@@ -1,7 +1,10 @@
-"""Prueba de extremo a extremo de la matriz Sprint 02 contra el stack Docker REAL.
+"""Prueba de extremo a extremo contra el stack Docker REAL.
 
 Keycloak (tokens reales por password grant de los usuarios DEV), backend en contenedor,
-PostgreSQL con migraciones 0001+0002 y MinIO. No imprime tokens ni contraseñas.
+PostgreSQL con migraciones 0001..0008 y MinIO. No imprime tokens ni contraseñas.
+Cubre la matriz Sprint 02 y, desde CONTINUAR.md punto 1, borradores/revisión
+(0006-0007) e incorporación DEMO (0008). La incorporación exige que el backend
+arranque con ENABLE_ONBOARDING_DEMO=true; sin eso sus rutas dan 404.
 
 Uso (desde backend/):
     E2E_PASSWORD=... python e2e/run_e2e.py --salida e2e/EVIDENCIA.md
@@ -217,6 +220,63 @@ def main() -> int:
     check('RLS / pool', 'consulta sin contexto → 0 filas', n0 == 0, f'{n0} filas')
     check('RLS / pool', 'consulta sin filtro con contexto Caracas → solo Caracas', orgs == {CARACAS}, str(orgs))
 
+    # --- 11. borradores y revisión (0006-0007): asesor crea, gerente devuelve y aprueba
+    borradores = url(CARACAS, 'borradores-contenido')
+    r = c.post(borradores, headers=h(ta), json={
+        'inmueble_id': ia, 'formato': 'reel', 'titulo': f'Reel E2E DEMO {RUN}',
+        'caption': 'Apartamento ficticio. Precio 85000.00 USD, sujeto a verificación.',
+        'guion': 'Fachada, sala, cocina y cierre.', 'hashtags': ['Caracas', '#inmuebles']})
+    check('Borradores', 'asesor (usuario-a) crea borrador → 201 pendiente_aprobacion',
+          r.status_code == 201 and r.json()['estado'] == 'pendiente_aprobacion' and r.json()['version'] == 1,
+          str(r.status_code))
+    bid = r.json()['id']
+    revisiones = f'{borradores}/{bid}/revisiones'
+    r = c.post(revisiones, headers=h(tmkt), json={'version': 1, 'accion': 'aprobar'})
+    check('Borradores', 'marketing intenta aprobar → 403', r.status_code == 403, str(r.status_code))
+    r = c.get(url(VALENCIA, 'borradores-contenido', bid), headers=h(tb))
+    check('Borradores', 'borrador de Caracas bajo org Valencia → 404', r.status_code == 404, str(r.status_code))
+    r = c.get(f'{borradores}/{bid}', headers=h(tb))
+    check('Borradores', 'usuario-b lee borrador bajo org Caracas → 403', r.status_code == 403, str(r.status_code))
+    r = c.post(revisiones, headers=h(tab),
+               json={'version': 1, 'accion': 'requerir_cambios', 'comentario': 'Revisar el cierre'})
+    check('Borradores', 'gerente (usuario-ab) devuelve → requiere_cambios v2',
+          r.status_code == 200 and r.json()['estado'] == 'requiere_cambios' and r.json()['version'] == 2,
+          str(r.status_code))
+    r = c.post(revisiones, headers=h(ta), json={'version': 2, 'accion': 'reenviar'})
+    check('Borradores', 'asesor reenvía → pendiente_aprobacion v3',
+          r.status_code == 200 and r.json()['estado'] == 'pendiente_aprobacion' and r.json()['version'] == 3,
+          str(r.status_code))
+    r = c.post(revisiones, headers=h(tab), json={'version': 3, 'accion': 'aprobar'})
+    check('Borradores', 'gerente aprueba → aprobado v4 (sin publicar)',
+          r.status_code == 200 and r.json()['estado'] == 'aprobado' and r.json()['version'] == 4,
+          str(r.status_code))
+    hist = c.get(revisiones, headers=h(ta))
+    acciones = [f['accion'] for f in hist.json()] if hist.status_code == 200 else []
+    check('Borradores', 'historial: aprobar, reenviar, requerir_cambios',
+          acciones == ['aprobar', 'reenviar', 'requerir_cambios'], str(acciones))
+
+    # --- 12. incorporación DEMO (0008): crear agencia, invitar y canjear
+    slug = f'e2e-demo-{RUN.lower()}'
+    r = c.post(f'{API}/api/v2/organizaciones', headers=h(tprop), json={
+        'slug': slug, 'nombre_comercial': 'Agencia E2E DEMO ficticia', 'moneda_preferida': 'USD'})
+    check('Incorporación', 'propietario crea agencia DEMO → 201 rol propietario',
+          r.status_code == 201 and r.json()['rol'] == 'propietario',
+          f"{r.status_code} (404 = falta ENABLE_ONBOARDING_DEMO=true en el backend)")
+    if r.status_code == 201:
+        org_nueva = r.json()['id']
+        r = c.post(url(org_nueva, 'invitaciones'), headers=h(tprop), json={'rol': 'asesor'})
+        check('Incorporación', 'propietario emite invitación asesor → 201 con código',
+              r.status_code == 201 and bool(r.json().get('codigo')), str(r.status_code))
+        codigo = r.json()['codigo']  # no se imprime ni se guarda en la evidencia
+        r = c.post(f'{API}/api/v2/me/invitaciones/aceptar', headers=h(tb), json={'codigo': codigo})
+        check('Incorporación', 'usuario-b canjea la invitación → membresía asesor',
+              r.status_code == 200 and r.json()['id'] == org_nueva and r.json()['rol'] == 'asesor',
+              str(r.status_code))
+        r = c.post(f'{API}/api/v2/me/invitaciones/aceptar', headers=h(ta), json={'codigo': codigo})
+        check('Incorporación', 'segundo canje del mismo código → 404', r.status_code == 404, str(r.status_code))
+        r = c.get(url(org_nueva, 'inmuebles'), headers=h(tb))
+        check('Incorporación', 'invitado ya lee la agencia nueva → 200', r.status_code == 200, str(r.status_code))
+
     escribir(args.salida, ca)
     return 0 if all(ok for _, _, ok, _ in resultados) else 1
 
@@ -224,7 +284,7 @@ def main() -> int:
 def escribir(path: str, ca: dict) -> None:
     ok = sum(1 for r in resultados if r[2])
     lineas = [
-        '# Evidencia E2E Sprint 02 · API v2 contra stack Docker real',
+        '# Evidencia E2E · API v2 contra stack Docker real (Sprint 02 + borradores + incorporación)',
         '',
         f"- Fecha (UTC): {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
         f'- API: `{API}` · Keycloak: `{KC}` realm `{REALM}` cliente `{CLIENT}`',
